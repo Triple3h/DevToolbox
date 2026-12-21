@@ -8,6 +8,7 @@ import com.intellij.navigation.NavigationItemFileStatus
 import com.intellij.openapi.vcs.FileStatus
 import com.intellij.ui.ColoredListCellRenderer
 import com.intellij.ui.JBColor
+import com.intellij.ui.SimpleColoredComponent
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -99,46 +100,54 @@ class RequestMappingItemListCellRenderer : NavigationItemListCellRenderer() {
             icon = MethodBadgeIcon(item.requestMethod)
             iconTextGap = JBUI.scale(8)
 
-            appendHighlighted(item.urlPath, nameAttributes, selected)
+            appendHighlighted(item.urlPath, nameAttributes, selected, queryTokens)
 
             val location = item.shortLocationString()
             if (location.isNotEmpty()) {
                 val locAttr = SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, ToolboxUi.TEXT_MUTED)
                 append("   ")
-                appendHighlighted(location, locAttr, selected)
+                appendHighlighted(location, locAttr, selected, queryTokens)
             }
 
             setPaintFocusBorder(false)
             background = if (selected) UIUtil.getListSelectionBackground(true) else UIUtil.getListBackground()
         }
+    }
+}
 
-        private fun appendHighlighted(text: String, baseAttr: SimpleTextAttributes, selected: Boolean) {
-            val ranges = RequestMappingSearchMatcher.highlightRanges(text, queryTokens)
-            if (ranges.isEmpty()) {
-                append(text, baseAttr)
-                return
-            }
-            val matchAttr = SimpleTextAttributes(
-                baseAttr.style or SimpleTextAttributes.STYLE_BOLD,
-                if (selected) UIUtil.getListSelectionForeground(true) else ToolboxUi.ACCENT_TEXT,
-                if (selected) UIUtil.getListSelectionBackground(true) else MATCH_HIGHLIGHT_BG
-            )
-            var cursor = 0
-            for (range in ranges) {
-                if (range.first > cursor) {
-                    append(text.substring(cursor, range.first), baseAttr)
-                }
-                val end = (range.last + 1).coerceAtMost(text.length)
-                append(text.substring(range.first, end), matchAttr)
-                cursor = end
-            }
-            if (cursor < text.length) {
-                append(text.substring(cursor), baseAttr)
-            }
-        }
+private val MATCH_HIGHLIGHT_BG: Color = JBColor(0xDCE8FF, 0x2D4263)
+private val MATCH_HIGHLIGHT_BG_SELECTED: Color = JBColor(0xC9DCFC, 0x3A5580)
 
-        private companion object {
-            val MATCH_HIGHLIGHT_BG: Color = JBColor(0xE8F0FE, 0x2A3A55)
+/**
+ * Appends [text] to this component while highlighting case-insensitive contiguous matches
+ * for [queryTokens] using a subtle accent tint that stays readable on dark and light themes.
+ */
+internal fun SimpleColoredComponent.appendHighlighted(
+    text: String,
+    baseAttr: SimpleTextAttributes,
+    selected: Boolean,
+    queryTokens: List<String>,
+) {
+    val ranges = RequestMappingSearchMatcher.highlightRanges(text, queryTokens)
+    if (ranges.isEmpty()) {
+        append(text, baseAttr)
+        return
+    }
+    val matchAttr = SimpleTextAttributes(
+        baseAttr.style or SimpleTextAttributes.STYLE_BOLD,
+        if (selected) UIUtil.getListSelectionForeground(true) else ToolboxUi.ACCENT_TEXT,
+        if (selected) MATCH_HIGHLIGHT_BG_SELECTED else MATCH_HIGHLIGHT_BG,
+    )
+    var cursor = 0
+    for (range in ranges) {
+        if (range.first > cursor) {
+            append(text.substring(cursor, range.first), baseAttr)
         }
+        val end = (range.last + 1).coerceAtMost(text.length)
+        append(text.substring(range.first, end), matchAttr)
+        cursor = end
+    }
+    if (cursor < text.length) {
+        append(text.substring(cursor), baseAttr)
     }
 }

@@ -13,9 +13,12 @@ import com.intellij.psi.PsiMethod
 import com.intellij.ui.CollectionListModel
 import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.SearchTextField
+import com.intellij.ui.SimpleColoredComponent
+import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBList
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
 import com.tripleh.devtoolbox.extensions.Extensions
 import com.tripleh.devtoolbox.tools.ui.StatusPanel
 import com.tripleh.devtoolbox.tools.ui.ToolboxUi
@@ -41,6 +44,7 @@ import javax.swing.JList
 import javax.swing.JPanel
 import javax.swing.KeyStroke
 import javax.swing.ListCellRenderer
+import javax.swing.ScrollPaneConstants
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.event.DocumentListener
@@ -70,7 +74,10 @@ internal class RestServicesPanel(private val project: Project) : JPanel(BorderLa
         preferredSize = Dimension(JBUI.scale(28), JBUI.scale(28))
     }
     private val listModel = CollectionListModel<EndpointRow>()
-    private val endpointList = JBList(listModel)
+    private val renderer = EndpointRenderer()
+    private val endpointList = object : JBList<EndpointRow>(listModel) {
+        override fun getScrollableTracksViewportWidth(): Boolean = true
+    }
     private val status = StatusPanel()
 
     private val filterChangedListener = object : DocumentListener {
@@ -91,26 +98,16 @@ internal class RestServicesPanel(private val project: Project) : JPanel(BorderLa
             add(refreshButton, BorderLayout.EAST)
         }
 
-        methodFilter.preferredSize = Dimension(JBUI.scale(148), methodFilter.preferredSize.height)
+        methodFilter.prototypeDisplayValue = "All methods (9999)"
         methodFilter.addActionListener { if (!updatingFilters) refilter() }
+        moduleFilter.minimumSize = Dimension(0, moduleFilter.preferredSize.height)
         moduleFilter.addActionListener { if (!updatingFilters) refilter() }
 
-        val filterRow = JPanel(GridBagLayout()).apply { isOpaque = false }
-        filterRow.add(
-            methodFilter,
-            GridBagConstraints().apply {
-                fill = GridBagConstraints.HORIZONTAL
-                weightx = 0.0
-                insets = JBUI.insetsRight(8)
-            }
-        )
-        filterRow.add(
-            moduleFilter,
-            GridBagConstraints().apply {
-                fill = GridBagConstraints.HORIZONTAL
-                weightx = 1.0
-            }
-        )
+        val filterRow = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+            isOpaque = false
+            add(methodFilter, BorderLayout.WEST)
+            add(moduleFilter, BorderLayout.CENTER)
+        }
 
         val filterCard = ToolboxUi.CardPanel(
             layout = BorderLayout(0, JBUI.scale(8)),
@@ -126,8 +123,8 @@ internal class RestServicesPanel(private val project: Project) : JPanel(BorderLa
 
         endpointList.apply {
             isOpaque = false
-            cellRenderer = EndpointRenderer()
-            fixedCellHeight = JBUI.scale(32)
+            cellRenderer = renderer
+            fixedCellHeight = JBUI.scale(48)
             emptyText.text = "No request mappings found"
             border = JBUI.Borders.empty(4)
             addMouseListener(object : MouseAdapter() {
@@ -145,6 +142,7 @@ internal class RestServicesPanel(private val project: Project) : JPanel(BorderLa
             isOpaque = false
             viewport.isOpaque = false
             border = JBUI.Borders.empty()
+            horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
             verticalScrollBar.addAdjustmentListener { maybeExpandLimit(it.adjustable) }
         }
         val listCard = ToolboxUi.CardPanel(
@@ -283,7 +281,9 @@ internal class RestServicesPanel(private val project: Project) : JPanel(BorderLa
             }.sortedBy { it.first }.map { it.second }
         }
         filteredCount = filtered.size
+        renderer.queryTokens = parsedQuery.tokens
         listModel.replaceAll(filtered.take(visibleLimit))
+        endpointList.repaint()
         status.setInfo(
             if (filteredCount > visibleLimit) "$visibleLimit of $filteredCount endpoints"
             else "$filteredCount endpoint${if (filteredCount == 1) "" else "s"}"
@@ -312,38 +312,73 @@ internal class RestServicesPanel(private val project: Project) : JPanel(BorderLa
         }
     }
 
-    private class EndpointRenderer : JPanel(BorderLayout(JBUI.scale(8), 0)), ListCellRenderer<EndpointRow> {
+    private class EndpointRenderer : JPanel(GridBagLayout()), ListCellRenderer<EndpointRow> {
 
-        private val badgeLabel = JBLabel()
-        private val pathLabel = JBLabel()
-        private val metaLabel = JBLabel()
+        var queryTokens: List<String> = emptyList()
+
+        private val badgeGap = JBUI.scale(8)
+        private val badgeIndent = JBUI.scale(44) + badgeGap
+        private val badgeLabel = JBLabel().apply {
+            verticalAlignment = SwingConstants.CENTER
+        }
+        private val pathLabel = SimpleColoredComponent().apply {
+            isOpaque = false
+            ipad = JBUI.emptyInsets()
+            minimumSize = Dimension(0, 0)
+        }
+        private val metaLabel = SimpleColoredComponent().apply {
+            isOpaque = false
+            ipad = JBUI.emptyInsets()
+            minimumSize = Dimension(0, 0)
+        }
         private val moduleBadge = ToolboxUi.PillBadge(
             "",
             bg = ToolboxUi.SURFACE_SUBTLE,
             fg = ToolboxUi.TEXT_MUTED,
             stroke = ToolboxUi.HAIRLINE,
         )
+        private val bottomRow = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+            isOpaque = false
+            add(metaLabel, BorderLayout.CENTER)
+            add(moduleBadge, BorderLayout.EAST)
+        }
         private var isRowSelected = false
 
         init {
             isOpaque = false
-            border = JBUI.Borders.empty(4, 10, 4, 8)
-            pathLabel.font = JBUI.Fonts.create("Monospaced", pathLabel.font.size)
-            metaLabel.font = metaLabel.font.deriveFont(metaLabel.font.size2D - 1f)
-            metaLabel.foreground = ToolboxUi.TEXT_MUTED
+            border = JBUI.Borders.empty(5, 10, 5, 10)
+            val baseFont = pathLabel.font ?: UIUtil.getLabelFont()
+            pathLabel.font = JBUI.Fonts.create("Monospaced", baseFont.size)
+            val metaBase = metaLabel.font ?: UIUtil.getLabelFont()
+            metaLabel.font = metaBase.deriveFont((metaBase.size2D - 1f).coerceAtLeast(10f))
 
-            val left = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+            val topRow = JPanel(BorderLayout(badgeGap, 0)).apply {
                 isOpaque = false
                 add(badgeLabel, BorderLayout.WEST)
                 add(pathLabel, BorderLayout.CENTER)
             }
-            val right = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-                isOpaque = false
-                add(metaLabel, BorderLayout.CENTER)
-                add(moduleBadge, BorderLayout.EAST)
-            }
-            add(left, BorderLayout.WEST)
-            add(right, BorderLayout.EAST)
+
+            add(
+                topRow,
+                GridBagConstraints().apply {
+                    gridx = 0
+                    gridy = 0
+                    weightx = 1.0
+                    fill = GridBagConstraints.HORIZONTAL
+                    anchor = GridBagConstraints.WEST
+                }
+            )
+            add(
+                bottomRow,
+                GridBagConstraints().apply {
+                    gridx = 0
+                    gridy = 1
+                    weightx = 1.0
+                    fill = GridBagConstraints.HORIZONTAL
+                    anchor = GridBagConstraints.WEST
+                    insets = JBUI.insets(JBUI.scale(2), badgeIndent, 0, 0)
+                }
+            )
         }
 
         override fun getListCellRendererComponent(
@@ -355,27 +390,43 @@ internal class RestServicesPanel(private val project: Project) : JPanel(BorderLa
         ): Component {
             isRowSelected = isSelected
             badgeLabel.icon = MethodBadgeIcon(value.method)
-            badgeLabel.verticalAlignment = SwingConstants.CENTER
 
-            pathLabel.text = value.path
-            pathLabel.foreground = ToolboxUi.TEXT_PRIMARY
+            pathLabel.clear()
+            val pathAttr = SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, ToolboxUi.TEXT_PRIMARY)
+            pathLabel.appendHighlighted(value.path, pathAttr, isSelected, queryTokens)
 
-            metaLabel.text = buildString {
-                if (value.summary.isNotEmpty()) append(value.summary)
-                if (value.summary.isNotEmpty() && value.location.isNotEmpty()) append(" · ")
-                if (value.location.isNotEmpty()) append(value.location)
+            metaLabel.clear()
+            val hasSummary = value.summary.isNotEmpty()
+            val hasLocation = value.location.isNotEmpty()
+            val metaAttr = SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, ToolboxUi.TEXT_MUTED)
+            if (hasSummary) {
+                metaLabel.appendHighlighted(value.summary, metaAttr, isSelected, queryTokens)
+            }
+            if (hasSummary && hasLocation) {
+                metaLabel.append(" · ", metaAttr)
+            }
+            if (hasLocation) {
+                metaLabel.appendHighlighted(value.location, metaAttr, isSelected, queryTokens)
             }
 
-            if (value.module.isNotEmpty()) {
+            val hasModule = value.module.isNotEmpty()
+            if (hasModule) {
                 moduleBadge.isVisible = true
-                moduleBadge.text = value.module
+                moduleBadge.updateStyle(
+                    value.module,
+                    bg = if (isSelected) ToolboxUi.ACCENT_TINT else ToolboxUi.SURFACE_SUBTLE,
+                    fg = if (isSelected) ToolboxUi.ACCENT_TEXT else ToolboxUi.TEXT_MUTED,
+                    stroke = if (isSelected) null else ToolboxUi.HAIRLINE,
+                )
             } else {
                 moduleBadge.isVisible = false
             }
+            bottomRow.isVisible = hasSummary || hasLocation || hasModule
 
             toolTipText = buildString {
                 append("${value.method} ${value.path}")
-                if (value.location.isNotEmpty()) append("  —  ${value.location}")
+                if (value.summary.isNotEmpty()) append("  —  ${value.summary}")
+                if (value.location.isNotEmpty()) append("  (${value.location})")
                 if (value.module.isNotEmpty()) append("  [${value.module}]")
             }
             return this

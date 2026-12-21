@@ -25,7 +25,7 @@
             <action id="DevToolbox.JasyptDecryptSelection"
                     class="com.tripleh.devtoolbox.tools.jasypt.JasyptDecryptSelectionAction"
                     text="Decrypt Selection / ENC(...)"
-                    description="Decrypt selected text or ENC(...) token on the current line with Jasypt"/>
+                    description="Decrypt selected text or ENC(...) token on the current line and preview with Copy or Replace in Editor"/>
             <separator/>
             <action id="DevToolbox.JasyptDecryptFile"
                     class="com.tripleh.devtoolbox.tools.jasypt.JasyptDecryptFileAction"

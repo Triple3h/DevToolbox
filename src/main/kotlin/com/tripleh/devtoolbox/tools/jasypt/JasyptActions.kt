@@ -9,10 +9,24 @@ import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.TextRange
+import com.intellij.ui.ScrollPaneFactory
+import com.intellij.ui.components.JBTextArea
+import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
+import com.tripleh.devtoolbox.tools.ui.ToolboxUi
+import java.awt.BorderLayout
+import java.awt.Dimension
+import java.awt.datatransfer.StringSelection
+import java.awt.event.ActionEvent
+import javax.swing.Action
+import javax.swing.JComponent
+import javax.swing.JPanel
 
 private const val NOTIFICATION_GROUP_ID = "DevToolbox Jasypt"
 
@@ -152,8 +166,9 @@ class JasyptEncryptSelectionAction : AnAction() {
 }
 
 /**
- * Decrypts the selected ciphertext / `ENC(...)` in place, or if nothing is selected,
- * decrypts the `ENC(...)` token at/on the current line.
+ * Decrypts the selected ciphertext / `ENC(...)` (or the `ENC(...)` token at/on the current line)
+ * and shows the plaintext in a dialog with Copy and optional Replace in Editor actions, so
+ * inspecting production secrets never dirties config files by accident.
  */
 class JasyptDecryptSelectionAction : AnAction() {
 
@@ -161,7 +176,7 @@ class JasyptDecryptSelectionAction : AnAction() {
 
     override fun update(e: AnActionEvent) {
         val editor = e.getData(CommonDataKeys.EDITOR)
-        e.presentation.isEnabledAndVisible = editor != null && editor.document.isWritable
+        e.presentation.isEnabledAndVisible = editor != null
     }
 
     override fun actionPerformed(e: AnActionEvent) {
@@ -189,10 +204,24 @@ class JasyptDecryptSelectionAction : AnAction() {
 
         try {
             val plain = JasyptCrypto.decrypt(rawText, password, config)
-            WriteCommandAction.runWriteCommandAction(project, "Jasypt Decrypt", null, {
-                document.replaceString(targetRange.startOffset, targetRange.endOffset, plain)
-            })
-            notify(project, "Decrypted successfully [${profile.name}].", NotificationType.INFORMATION)
+            val dialog = JasyptDecryptResultDialog(
+                project = project,
+                profileName = profile.name,
+                algorithm = config.algorithm,
+                plainText = plain,
+                canReplace = document.isWritable,
+                onReplace = {
+                    if (!document.isWritable) {
+                        notify(project, "File is read-only.", NotificationType.WARNING)
+                        return@JasyptDecryptResultDialog
+                    }
+                    WriteCommandAction.runWriteCommandAction(project, "Jasypt Decrypt", null, {
+                        document.replaceString(targetRange.startOffset, targetRange.endOffset, plain)
+                    })
+                    notify(project, "Replaced in editor [${profile.name}].", NotificationType.INFORMATION)
+                },
+            )
+            dialog.show()
         } catch (ex: JasyptCryptoException) {
             val hint = if (config.algorithm.uppercase().contains("AES")) {
                 "\nTip: For jasypt-spring-boot 2.x, switch to PBEWithMD5AndDES + NoIvGenerator."
@@ -201,6 +230,81 @@ class JasyptDecryptSelectionAction : AnAction() {
             }
             notify(project, (ex.message ?: "Decryption failed.") + hint, NotificationType.ERROR)
         }
+    }
+}
+
+private class JasyptDecryptResultDialog(
+    private val project: Project,
+    private val profileName: String,
+    private val algorithm: String,
+    private val plainText: String,
+    private val canReplace: Boolean,
+    private val onReplace: () -> Unit,
+) : DialogWrapper(project, true) {
+
+    init {
+        title = "Jasypt Decrypt · $profileName"
+        setOKButtonText("Copy")
+        setCancelButtonText("Close")
+        init()
+    }
+
+    override fun createCenterPanel(): JComponent {
+        val textArea = JBTextArea(plainText).apply {
+            isEditable = false
+            isOpaque = false
+            lineWrap = true
+            wrapStyleWord = false
+            val baseFont = font ?: UIUtil.getLabelFont()
+            font = JBUI.Fonts.create("Monospaced", baseFont.size)
+            foreground = ToolboxUi.TEXT_PRIMARY
+            border = JBUI.Borders.empty(8, 10, 8, 10)
+            caretPosition = 0
+        }
+
+        val scrollPane = ScrollPaneFactory.createScrollPane(textArea, true).apply {
+            isOpaque = false
+            viewport.isOpaque = false
+            border = JBUI.Borders.empty()
+            val lines = plainText.lines().size.coerceIn(2, 12)
+            preferredSize = Dimension(JBUI.scale(460), JBUI.scale((lines * 20 + 20).coerceAtLeast(72)))
+        }
+
+        val card = ToolboxUi.CardPanel(
+            layout = BorderLayout(),
+            fill = ToolboxUi.SURFACE,
+            stroke = ToolboxUi.HAIRLINE,
+            arc = ToolboxUi.CONTROL_RADIUS,
+            padding = JBUI.insets(0),
+        ).apply {
+            add(scrollPane, BorderLayout.CENTER)
+        }
+
+        val meta = ToolboxUi.mutedLabel("$profileName · $algorithm · ${plainText.length} chars")
+        return JPanel(BorderLayout(0, JBUI.scale(6))).apply {
+            add(meta, BorderLayout.NORTH)
+            add(card, BorderLayout.CENTER)
+        }
+    }
+
+    override fun createActions(): Array<Action> {
+        val replaceAction = object : DialogWrapperAction("Replace in Editor") {
+            init {
+                isEnabled = canReplace
+            }
+
+            override fun doAction(e: ActionEvent?) {
+                onReplace()
+                close(NEXT_USER_EXIT_CODE)
+            }
+        }
+        return arrayOf(replaceAction, cancelAction, okAction)
+    }
+
+    override fun doOKAction() {
+        CopyPasteManager.getInstance().setContents(StringSelection(plainText))
+        notify(project, "Copied decrypted value [$profileName].", NotificationType.INFORMATION)
+        super.doOKAction()
     }
 }
 

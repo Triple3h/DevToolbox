@@ -2,6 +2,12 @@
 
 # DevToolbox Changelog
 
+## [0.7.2-stable] - 2026-12-21
+
+- REST Services: eliminate horizontal scrolling, switch list items to a 2-line layout (full-width path on line 1, summary/location and right-aligned module badge on line 2), highlight matched search substrings across both lines, and prevent `All methods` dropdown truncation
+- Jasypt: fix `ClassNotFoundException: org.jasypt.salt.RandomSaltGenerator` on the IntelliJ EDT by instantiating salt/IV generators with the plugin classloader and wrapping crypto execution with the plugin context classloader
+- Jasypt: show decrypted single-value/selection results in a preview dialog with `Copy`, `Replace in Editor`, and `Close` actions instead of silently replacing text in place, and allow decrypting in read-only editors
+
 ## [0.7.1-stable] - 2026-12-21
 
 - Fix `NullPointerException` when opening the Dev Toolbox tool window caused by `SegmentedSwitch.SegmentButton` extending `AbstractButton()` without initializing `font` or `model`
