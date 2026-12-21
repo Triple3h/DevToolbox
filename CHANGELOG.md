@@ -2,6 +2,10 @@
 
 # DevToolbox Changelog
 
+## [0.7.1-stable] - 2026-12-21
+
+- Fix `NullPointerException` when opening the Dev Toolbox tool window caused by `SegmentedSwitch.SegmentButton` extending `AbstractButton()` without initializing `font` or `model`
+
 ## [0.7.0-stable] - 2026-12-21
 
 - Remove JSON Tools and Text Diff tabs to focus the toolbox on REST mapping navigation and Jasypt config utilities

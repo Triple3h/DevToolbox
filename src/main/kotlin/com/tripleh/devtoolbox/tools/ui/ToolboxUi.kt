@@ -21,7 +21,6 @@ import java.awt.RenderingHints
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.geom.RoundRectangle2D
-import javax.swing.AbstractButton
 import javax.swing.BorderFactory
 import javax.swing.JButton
 import javax.swing.JComponent
@@ -303,7 +302,7 @@ object ToolboxUi {
         }
 
         private fun refreshSelection() {
-            buttons.forEachIndexed { idx, btn -> btn.isSelected = (idx == selectedIndex) }
+            buttons.forEachIndexed { idx, btn -> btn.segmentSelected = (idx == selectedIndex) }
             repaint()
         }
 
@@ -328,12 +327,18 @@ object ToolboxUi {
             text: String,
             compact: Boolean,
             onClick: () -> Unit,
-        ) : AbstractButton() {
+        ) : JButton(text) {
 
             private var hovered = false
 
+            var segmentSelected: Boolean = false
+                set(value) {
+                    field = value
+                    isSelected = value
+                    repaint()
+                }
+
             init {
-                this.text = text
                 isOpaque = false
                 isBorderPainted = false
                 isContentAreaFilled = false
@@ -342,7 +347,8 @@ object ToolboxUi {
                 val vPad = if (compact) 3 else 5
                 val hPad = if (compact) 8 else 12
                 border = JBUI.Borders.empty(vPad, hPad, vPad, hPad)
-                font = font.deriveFont(if (compact) (font.size2D - 1f).coerceAtLeast(11f) else font.size2D)
+                val currentFont = font ?: UIUtil.getLabelFont()
+                font = currentFont.deriveFont(if (compact) (currentFont.size2D - 1f).coerceAtLeast(11f) else currentFont.size2D)
                 addActionListener { onClick() }
                 addMouseListener(object : MouseAdapter() {
                     override fun mouseEntered(e: MouseEvent) { hovered = true; repaint() }
@@ -356,7 +362,7 @@ object ToolboxUi {
                     configureHints(g2)
                     val arc = CONTROL_RADIUS.toFloat()
                     val shape = RoundRectangle2D.Float(0.5f, 0.5f, width - 1f, height - 1f, arc, arc)
-                    if (isSelected) {
+                    if (segmentSelected) {
                         g2.color = SURFACE
                         g2.fill(shape)
                         g2.stroke = BasicStroke(1f)
@@ -366,12 +372,13 @@ object ToolboxUi {
                         g2.color = SURFACE_HOVER
                         g2.fill(shape)
                     }
-                    font = font.deriveFont(if (isSelected) Font.BOLD else Font.PLAIN)
-                    foreground = if (isSelected) TEXT_PRIMARY else if (hovered) TEXT_PRIMARY else TEXT_SECONDARY
+                    val currentFont = font ?: UIUtil.getLabelFont()
+                    g2.font = currentFont.deriveFont(if (segmentSelected) Font.BOLD else Font.PLAIN)
+                    val fg = if (segmentSelected || hovered) TEXT_PRIMARY else TEXT_SECONDARY
                     val fm = g2.fontMetrics
                     val tx = (width - fm.stringWidth(text)) / 2
                     val ty = (height - fm.height) / 2 + fm.ascent
-                    g2.color = foreground
+                    g2.color = fg
                     g2.drawString(text, tx, ty)
                 } finally {
                     g2.dispose()
@@ -379,7 +386,8 @@ object ToolboxUi {
             }
 
             override fun getPreferredSize(): Dimension {
-                val fm = getFontMetrics(font.deriveFont(Font.BOLD))
+                val currentFont = font ?: UIUtil.getLabelFont()
+                val fm = getFontMetrics(currentFont.deriveFont(Font.BOLD))
                 val ins = insets
                 return Dimension(fm.stringWidth(text) + ins.left + ins.right, fm.height + ins.top + ins.bottom)
             }
