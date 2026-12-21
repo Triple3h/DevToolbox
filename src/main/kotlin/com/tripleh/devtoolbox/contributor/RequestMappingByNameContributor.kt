@@ -13,16 +13,19 @@ import com.tripleh.devtoolbox.annotations.spring.SPRING_PACKAGE_NAME
 import com.tripleh.devtoolbox.utils.isMethodAnnotation
 
 abstract class RequestMappingByNameContributor(
-    private var navigationItems: List<RequestMappingItem> = emptyList()
+    @Volatile private var navigationItems: List<RequestMappingItem> = emptyList()
 ) : ChooseByNameContributor {
 
     abstract fun getAnnotationSearchers(annotationName: String, project: Project): Sequence<PsiAnnotation>
 
     override fun getNames(project: Project, includeNonProjectItems: Boolean): Array<String> {
-        navigationItems = supportedAnnotations
+        val seen = HashSet<String>()
+        val collected = supportedAnnotations
             .flatMap { annotation -> findRequestMappingItems(project, annotation) }
+            .filter { seen.add(it.deduplicationKey()) }
+        navigationItems = collected
 
-        return navigationItems
+        return collected
             .map { it.name }
             .distinct()
             .toTypedArray()

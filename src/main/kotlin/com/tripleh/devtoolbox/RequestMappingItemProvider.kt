@@ -1,18 +1,15 @@
 package com.tripleh.devtoolbox
 
-import com.tripleh.devtoolbox.model.PopupPath
-import com.intellij.ide.util.gotoByName.*
+import com.intellij.ide.util.gotoByName.ChooseByNameItemProvider
+import com.intellij.ide.util.gotoByName.ChooseByNameModelEx
+import com.intellij.ide.util.gotoByName.ChooseByNamePopup
+import com.intellij.ide.util.gotoByName.ChooseByNameViewModel
+import com.intellij.ide.util.gotoByName.ContributorsBasedGotoByModel
 import com.intellij.openapi.progress.ProgressIndicator
-import com.intellij.psi.codeStyle.NameUtil
 import com.intellij.util.CollectConsumer
 import com.intellij.util.Processor
-import com.intellij.util.SmartList
 import com.intellij.util.SynchronizedCollectConsumer
-import com.intellij.util.containers.ContainerUtil
 import com.intellij.util.indexing.FindSymbolParameters
-import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap
-import kotlin.text.MatchResult
-import kotlin.text.isEmpty
 
 open class RequestMappingItemProvider : ChooseByNameItemProvider {
     override fun filterElements(
@@ -22,32 +19,75 @@ open class RequestMappingItemProvider : ChooseByNameItemProvider {
         indicator: ProgressIndicator,
         consumer: Processor<Any>
     ): Boolean {
-        if (base.project != null) {
-            base.project!!.putUserData(ChooseByNamePopup.CURRENT_SEARCH_PATTERN, pattern)
+        val project = base.project
+        if (project != null) {
+            project.putUserData(ChooseByNamePopup.CURRENT_SEARCH_PATTERN, pattern)
         }
-        val searchScope = FindSymbolParameters.searchScopeFor(base.project, everywhere)
+        val query = RequestMappingSearchMatcher.parseQuery(pattern)
+        if (query.isEmpty && !base.canShowListForEmptyPattern()) {
+            return true
+        }
+
+        val searchScope = FindSymbolParameters.searchScopeFor(project, everywhere)
         val parameters = FindSymbolParameters(pattern, pattern, searchScope)
 
-        val namesList = getSortedResults(base, pattern, indicator, parameters)
+        val candidateNames = collectAllNames(base, indicator, parameters, query)
         indicator.checkCanceled()
-        return processByNames(base, everywhere, indicator, consumer, namesList, parameters)
+
+        val scored = ArrayList<Pair<RequestMappingSearchMatcher.MatchScore, Any>>()
+        val seenKeys = HashSet<String>()
+        val model = base.model
+
+        for (name in candidateNames) {
+            indicator.checkCanceled()
+            val elements = if (model is ContributorsBasedGotoByModel) {
+                model.getElementsByName(name, parameters, indicator)
+            } else {
+                model.getElementsByName(name, everywhere, parameters.completePattern)
+            }
+            for (element in elements) {
+                indicator.checkCanceled()
+                if (element is RequestMappingItem) {
+                    if (!seenKeys.add(element.deduplicationKey())) continue
+                    val location = element.shortLocationString()
+                    val score = RequestMappingSearchMatcher.match(query, element.requestMethod, element.urlPath, location)
+                    if (score != null) {
+                        scored += score to element
+                    }
+                } else {
+                    val (method, path) = splitName(name)
+                    val score = RequestMappingSearchMatcher.match(query, method, path)
+                    if (score != null) {
+                        scored += score to element
+                    }
+                }
+            }
+        }
+
+        scored.sortBy { it.first }
+        for ((_, item) in scored) {
+            indicator.checkCanceled()
+            if (!consumer.process(item)) return false
+        }
+        return true
     }
 
     override fun filterNames(base: ChooseByNameViewModel, names: Array<String>, pattern: String): List<String> {
-        return emptyList()
+        val query = RequestMappingSearchMatcher.parseQuery(pattern)
+        return names.filter { name ->
+            val (method, path) = splitName(name)
+            RequestMappingSearchMatcher.match(query, method, path) != null
+        }
     }
 
     companion object {
-        private fun getSortedResults(
+        private fun collectAllNames(
             base: ChooseByNameViewModel,
-            pattern: String,
             indicator: ProgressIndicator,
-            parameters: FindSymbolParameters
+            parameters: FindSymbolParameters,
+            query: RequestMappingSearchMatcher.ParsedQuery,
         ): List<String> {
-            if (pattern.isEmpty() && !base.canShowListForEmptyPattern()) {
-                return emptyList()
-            }
-            val namesList: MutableList<String> = ArrayList()
+            val namesList = ArrayList<String>()
             val collect: CollectConsumer<String> = SynchronizedCollectConsumer(namesList)
             val model = base.model
             if (model is ChooseByNameModelEx) {
@@ -55,65 +95,27 @@ open class RequestMappingItemProvider : ChooseByNameItemProvider {
                 model.processNames(
                     { sequence: String? ->
                         indicator.checkCanceled()
-                        if (matches(sequence, pattern)) {
-                            collect.consume(sequence)
-                            return@processNames true
+                        if (sequence != null) {
+                            val (method, _) = splitName(sequence)
+                            if (query.method == null || method.equals(query.method, ignoreCase = true)) {
+                                collect.consume(sequence)
+                            }
                         }
-                        return@processNames false
+                        true
                     },
                     parameters
                 )
             }
-
-            namesList.sortWith(compareBy { PopupPath(it) })
-
             indicator.checkCanceled()
             return namesList
         }
 
-        private fun processByNames(
-            base: ChooseByNameViewModel,
-            everywhere: Boolean,
-            indicator: ProgressIndicator,
-            consumer: Processor<Any>,
-            namesList: List<String>,
-            parameters: FindSymbolParameters
-        ): Boolean {
-            val sameNameElements: MutableList<Any> = SmartList()
-            val qualifierMatchResults: MutableMap<Any, MatchResult> = Reference2ObjectOpenHashMap()
-            val model = base.model
-            for (name in namesList) {
-                indicator.checkCanceled()
-                val elements = if (model is ContributorsBasedGotoByModel) model.getElementsByName(name, parameters, indicator) else model.getElementsByName(name, everywhere, parameters.completePattern)
-                if (elements.size > 1) {
-                    sameNameElements.clear()
-                    qualifierMatchResults.clear()
-                    for (element in elements) {
-                        indicator.checkCanceled()
-                        sameNameElements.add(element)
-                    }
-                    if (!ContainerUtil.process(sameNameElements, consumer)) return false
-                } else if (elements.size == 1) {
-                    if (!consumer.process(elements[0])) return false
-                }
-            }
-            return true
-        }
-
-        private fun matches(name: String?, pattern: String): Boolean {
-
-            if (name == null) {
-                return false
-            }
-            return try {
-                if (pattern == "/") {
-                    true
-                } else {
-                    val (_, path) = name.split(" ", limit = 2)
-                    NameUtil.buildMatcher("*$pattern", NameUtil.MatchingCaseSensitivity.NONE).matches(path)
-                }
-            } catch (e: Exception) {
-                false // no matches appears valid result for "bad" pattern
+        private fun splitName(name: String): Pair<String, String> {
+            val spaceIdx = name.indexOf(' ')
+            return if (spaceIdx > 0) {
+                name.substring(0, spaceIdx) to name.substring(spaceIdx + 1)
+            } else {
+                "" to name
             }
         }
     }

@@ -9,12 +9,11 @@ import com.intellij.ui.content.ContentFactory
 import com.intellij.ui.content.ContentManagerEvent
 import com.intellij.ui.content.ContentManagerListener
 import com.tripleh.devtoolbox.RestServicesPanel
-import com.tripleh.devtoolbox.tools.diff.TextDiffPanel
-import com.tripleh.devtoolbox.tools.json.JsonToolsTabsPanel
+import com.tripleh.devtoolbox.tools.jasypt.JasyptPanel
 
 /**
- * "Dev Toolbox" tool window: a tabbed panel grouping all dev utilities — REST endpoint
- * list, JSON tools, text diff. The last-selected tab is remembered per-IDE session.
+ * "Dev Toolbox" tool window: a tabbed panel grouping dev utilities — REST endpoint list and
+ * Jasypt encrypt/decrypt tool. The last-selected tab is remembered per-IDE session.
  */
 class DevToolboxToolWindowFactory : ToolWindowFactory, DumbAware {
 
@@ -23,25 +22,16 @@ class DevToolboxToolWindowFactory : ToolWindowFactory, DumbAware {
 
         val restPanel = RestServicesPanel(project)
         manager.addContent(ContentFactory.getInstance().createContent(restPanel, TAB_REST, false))
-        manager.addContent(
-            ContentFactory.getInstance().createContent(JsonToolsTabsPanel(project, toolWindow.disposable), TAB_JSON, false)
-        )
-        manager.addContent(
-            ContentFactory.getInstance().createContent(TextDiffPanel(project, toolWindow.disposable), TAB_DIFF, false)
-        )
+        manager.addContent(ContentFactory.getInstance().createContent(JasyptPanel(project), TAB_JASYPT, false))
 
         val remembered = Memory.lastTab
-        val index = when (remembered) {
-            TAB_JSON -> 1
-            TAB_DIFF -> 2
-            else -> 0
-        }
+        val index = if (remembered == TAB_JASYPT) 1 else 0
         manager.setSelectedContent(manager.getContent(index)!!)
 
         manager.addContentManagerListener(object : ContentManagerListener {
             override fun selectionChanged(event: ContentManagerEvent) {
                 val name = event.content.displayName
-                if (name == TAB_REST || name == TAB_JSON || name == TAB_DIFF) Memory.lastTab = name
+                if (name == TAB_REST || name == TAB_JASYPT) Memory.lastTab = name
             }
         })
 
@@ -50,8 +40,7 @@ class DevToolboxToolWindowFactory : ToolWindowFactory, DumbAware {
 
     private companion object {
         const val TAB_REST = "REST Services"
-        const val TAB_JSON = "JSON Tools"
-        const val TAB_DIFF = "Text Diff"
+        const val TAB_JASYPT = "Jasypt"
     }
 }
 

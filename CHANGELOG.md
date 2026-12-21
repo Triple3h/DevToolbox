@@ -2,6 +2,14 @@
 
 # DevToolbox Changelog
 
+## [0.7.0-stable] - 2026-12-21
+
+- Remove JSON Tools and Text Diff tabs to focus the toolbox on REST mapping navigation and Jasypt config utilities
+- Add Jasypt encrypt/decrypt tool (`org.jasypt:jasypt:1.9.3`) with single-value and batch YAML/`.properties` modes, `jasypt-spring-boot` 2.x/3.x presets, per-project multi-environment profiles (`dev`/`test`/`prod`, editable, metadata in local `workspace.xml`, secrets encrypted in IDE `PasswordSafe`), automatic project config detection (`jasypt.encryptor.*` and starter version), and editor context menu actions (`Jasypt`) that auto-match the active file's Spring profile name
+- Optimize REST search: replace fuzzy char-by-char matching with strict contiguous substring + multi-token AND + HTTP method prefix matching, add relevance ranking (exact > prefix > segment > substring > location), fix `processNames` early-termination bug, deduplicate identical PSI targets, highlight exact matched substrings, and right-align module badges
+- Redesign tool window UI in a quiet dark-first style (`ToolboxUi`): rounded hairline cards, segmented switches, collapsible Jasypt advanced options, pill HTTP method badges in a fixed column, and subtle status dot indicator
+- Redesign logo and icons as adaptive light/dark SVGs (`pluginIcon.svg`/`_dark.svg`, `devtoolbox.svg`/`_dark.svg`, `endpoint.svg`/`_dark.svg`), replacing the pure-black `search.png` that was invisible on dark tool window stripes
+
 ## [0.6.1-stable] - 2026-08-28
 
 - Icons: replace the old magnifier with the Tabler "tools" icon (crossed wrench + screwdriver) for the plugin icon and the Dev Toolbox tool window / Search Everywhere icons

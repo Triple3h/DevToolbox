@@ -12,7 +12,7 @@ import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiMethod
 
-class RequestMappingItem(val psiElement: PsiElement, private val urlPath: String, internal val requestMethod: String) :
+class RequestMappingItem(val psiElement: PsiElement, internal val urlPath: String, internal val requestMethod: String) :
     NavigationItem {
 
     private val navigationElement = psiElement.navigationElement as? Navigatable
@@ -32,6 +32,29 @@ class RequestMappingItem(val psiElement: PsiElement, private val urlPath: String
 
     override fun canNavigateToSource(): Boolean = true
 
+    internal fun deduplicationKey(): String = ReadAction.compute(ThrowableComputable {
+        val filePath = psiElement.containingFile?.originalFile?.virtualFile?.path ?: ""
+        val offset = psiElement.textOffset
+        "$filePath|$offset|$requestMethod|$urlPath"
+    })
+
+    internal fun shortLocationString(): String = ReadAction.compute(ThrowableComputable {
+        val fileName = psiElement.containingFile?.name
+        when (psiElement) {
+            is PsiMethod -> (psiElement.containingClass?.name ?: fileName ?: "unknownFile") + "." + psiElement.name
+            is PsiClass -> psiElement.name ?: fileName ?: "unknownFile"
+            else -> "unknownLocation"
+        }
+    })
+
+    internal fun moduleDisplayName(): String = ReadAction.compute(ThrowableComputable {
+        val file = psiElement.containingFile?.originalFile?.virtualFile ?: return@ThrowableComputable ""
+        val moduleName = ProjectRootManager.getInstance(psiElement.project).fileIndex.getModuleForFile(file)?.name ?: ""
+        if (moduleName.isEmpty()) return@ThrowableComputable ""
+        val parts = moduleName.split('.')
+        if (parts.size >= 2) parts[parts.size - 2] else parts[0]
+    })
+
     override fun toString(): String {
         return "RequestMappingItem(psiElement=$psiElement, urlPath='$urlPath', requestMethod='$requestMethod', navigationElement=$navigationElement)"
     }
@@ -41,37 +64,11 @@ class RequestMappingItem(val psiElement: PsiElement, private val urlPath: String
         override fun getPresentableText() = this@RequestMappingItem.requestMethod + " " + this@RequestMappingItem.urlPath
 
         override fun getLocationString(): String {
-
-            return ApplicationManager.getApplication().runReadAction(Computable {
-                val psiElement = this@RequestMappingItem.psiElement
-                val fileName = psiElement.containingFile?.name
-                when (psiElement) {
-                    is PsiMethod -> (psiElement.containingClass?.name ?: fileName ?: "unknownFile") + "." + psiElement.name + getPresentModuleName()
-                    is PsiClass -> psiElement.name ?: fileName ?: ("unknownFile" + getPresentModuleName())
-                    else -> "unknownLocation"
-                }
-            })
+            val short = shortLocationString()
+            val module = moduleDisplayName()
+            return if (module.isNotEmpty()) "$short (${module.uppercase()})" else short
         }
 
         override fun getIcon(b: Boolean) = RequestMapperIcons.SEARCH
-
-        private fun getPresentModuleName(): String {
-            val moduleName = getModuleName()
-            if (moduleName.isEmpty()) {
-                return ""
-            }
-            val names = moduleName.split(""".""")
-            return " (" + if (names.size >= 2) { names[names.size - 2].uppercase() } else { names[0].uppercase() } + ")"
-        }
-
-        private fun getModuleName(): String {
-            return ApplicationManager.getApplication().runReadAction(Computable {
-                val element = this@RequestMappingItem.psiElement
-                val file = element.containingFile.originalFile.virtualFile
-                val module = ProjectRootManager.getInstance(element.project).fileIndex.getModuleForFile(file)
-
-                module?.name ?: ""
-            })
-        }
     }
 }

@@ -44,7 +44,7 @@ jobs:
           cache-read-only: false
           cache-disabled: true
 
-      # Read pluginVersion (e.g. 0.6.0-stable) and the matching changelog entry.
+      # Read pluginVersion (e.g. 0.7.0-stable), pluginSinceBuild, and matching changelog entry.
       # Notes come from the section named after pluginVersion (the release just cut);
       # [Unreleased] is empty on a released tag, so --unreleased would yield nothing.
       - name: Export Properties
@@ -53,9 +53,11 @@ jobs:
         run: |
           PROPERTIES="$(./gradlew properties --console=plain -q)"
           VERSION="$(echo "$PROPERTIES" | grep "^version:" | cut -f2- -d ' ')"
+          SINCE_BUILD="$(grep "^pluginSinceBuild" gradle.properties | cut -d'=' -f2- | tr -d '[:space:]')"
           CHANGELOG="$(./gradlew getChangelog --project-version "$VERSION" --no-header --console=plain -q)"
 
           echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "since_build=$SINCE_BUILD" >> $GITHUB_OUTPUT
 
           echo "changelog<<EOF" >> $GITHUB_OUTPUT
           echo "$CHANGELOG" >> $GITHUB_OUTPUT
@@ -74,8 +76,63 @@ jobs:
             exit 1
           fi
 
-      - name: Build Plugin
-        run: ./gradlew buildPlugin
+      - name: Test & Build Plugin
+        run: ./gradlew test buildPlugin
+
+      # Generate IntelliJ Custom Plugin Repository descriptor so IDEA can auto-detect
+      # updates via https://github.com/<owner>/<repo>/releases/latest/download/updatePlugins.xml
+      - name: Generate updatePlugins.xml
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.properties.outputs.version }}
+          SINCE_BUILD: ${{ steps.properties.outputs.since_build }}
+          REPO: ${{ github.repository }}
+          CHANGE_NOTES_MD: ${{ steps.properties.outputs.changelog }}
+        run: |
+          python3 - <<'PY'
+          import glob, html, os, re, textwrap
+
+          zips = sorted(glob.glob("build/distributions/*.zip"))
+          if not zips:
+              raise SystemExit("No plugin zip found in build/distributions/")
+          asset_name = os.path.basename(zips[0])
+          repo = os.environ["REPO"]
+          tag = os.environ["TAG"]
+          version = os.environ["VERSION"]
+          since_build = os.environ["SINCE_BUILD"]
+          md = os.environ.get("CHANGE_NOTES_MD", "").strip()
+
+          items = []
+          for line in md.splitlines():
+              line = line.strip()
+              if not line:
+                  continue
+              if line.startswith("- ") or line.startswith("* "):
+                  line = line[2:]
+              esc = html.escape(line)
+              esc = re.sub(r"`([^`]+)`", r"<code>\1</code>", esc)
+              items.append(f"<li>{esc}</li>")
+          notes_html = ("<ul>" + "".join(items) + "</ul>") if items else ""
+          notes_html = notes_html.replace("]]>", "]]]]><![CDATA[>")
+          url = f"https://github.com/{repo}/releases/download/{tag}/{asset_name}"
+
+          xml = textwrap.dedent(f"""\
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plugins>
+            <plugin id="com.tripleh.devtoolbox" url="{url}" version="{version}">
+              <idea-version since-build="{since_build}"/>
+              <name>DevToolbox</name>
+              <vendor url="https://github.com/Triple3h">triple3h</vendor>
+              <description><![CDATA[Personal IntelliJ IDEA toolbox: REST mapping navigation and Jasypt config encryption/decryption.]]></description>
+              <change-notes><![CDATA[{notes_html}]]></change-notes>
+            </plugin>
+          </plugins>
+          """)
+          out = "build/distributions/updatePlugins.xml"
+          with open(out, "w", encoding="utf-8") as f:
+              f.write(xml)
+          print(f"Generated {out} -> {url}")
+          PY
 
       # Create the release, replacing the assets if it already exists (re-tagged rerun);
       # body is trimmed of leading/trailing blank lines
@@ -91,16 +148,15 @@ jobs:
           NOTES="$(printf '%b' "$NOTES" | sed -e 's/^[[:space:]]*$//g' -e '/./,$!d')"
 
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" ./build/distributions/*.zip --clobber
+            gh release upload "$TAG" ./build/distributions/*.zip ./build/distributions/updatePlugins.xml --clobber
             echo "Updated assets on existing release: $TAG"
           else
             gh release create "$TAG" \
               --title "$TAG" \
               --notes "$NOTES" \
               --target "${{ github.sha }}" \
-              ./build/distributions/*.zip
+              ./build/distributions/*.zip ./build/distributions/updatePlugins.xml
           fi
 
-          # Report the asset name so the run is easy to audit
-          ASSET=$(ls build/distributions/*.zip | head -n1)
-          echo "Published asset: $ASSET"
+          # Report the asset names so the run is easy to audit
+          ls -la build/distributions/*.zip build/distributions/updatePlugins.xml

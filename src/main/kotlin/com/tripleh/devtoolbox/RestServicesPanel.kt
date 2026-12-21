@@ -1,7 +1,5 @@
 package com.tripleh.devtoolbox
 
-import com.tripleh.devtoolbox.extensions.Extensions
-import com.tripleh.devtoolbox.utils.findApiSummary
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
@@ -13,23 +11,28 @@ import com.intellij.openapi.ui.ComboBox
 import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiMethod
 import com.intellij.ui.CollectionListModel
-import com.intellij.ui.ColoredListCellRenderer
-import com.intellij.ui.JBColor
-import com.intellij.ui.SearchTextField
 import com.intellij.ui.ScrollPaneFactory
-import com.intellij.ui.SimpleTextAttributes
+import com.intellij.ui.SearchTextField
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBList
 import com.intellij.util.ui.JBUI
+import com.tripleh.devtoolbox.extensions.Extensions
+import com.tripleh.devtoolbox.tools.ui.StatusPanel
+import com.tripleh.devtoolbox.tools.ui.ToolboxUi
+import com.tripleh.devtoolbox.utils.findApiSummary
 import java.awt.Adjustable
 import java.awt.BorderLayout
+import java.awt.Component
 import java.awt.Dimension
+import java.awt.Graphics
+import java.awt.Graphics2D
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
 import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import java.awt.geom.RoundRectangle2D
 import java.util.concurrent.atomic.AtomicLong
 import javax.swing.AbstractAction
 import javax.swing.DefaultComboBoxModel
@@ -37,16 +40,16 @@ import javax.swing.JButton
 import javax.swing.JList
 import javax.swing.JPanel
 import javax.swing.KeyStroke
+import javax.swing.ListCellRenderer
+import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.event.DocumentListener
 
 /**
- * Content of the "REST Services" tool window: a filterable list of all request mappings
- * found in the project, styled after RestfulToolkit's sidebar. Rows carry a colored HTTP
- * method badge, the mapping path, an optional documentation summary and the declaring
- * controller method; double click (or Enter) navigates to the declaration.
+ * "REST Services" tool window tab styled with a hairline filter card, pill HTTP method
+ * badges in a fixed aligned column, subtle rounded row selection, and module badges.
  */
-internal class RestServicesPanel(private val project: Project) : JPanel(BorderLayout()) {
+internal class RestServicesPanel(private val project: Project) : JPanel(BorderLayout(0, JBUI.scale(10))) {
 
     private val generation = AtomicLong()
     private var full: List<EndpointRow> = emptyList()
@@ -54,13 +57,21 @@ internal class RestServicesPanel(private val project: Project) : JPanel(BorderLa
     private var visibleLimit = INITIAL_LIMIT
     private var updatingFilters = false
 
-    private val searchField = SearchTextField(false)
+    private val searchField = SearchTextField(false).apply {
+        textEditor.putClientProperty("JTextField.placeholderText", "Path, method, controller…")
+    }
     private val methodFilter = ComboBox<String>()
     private val moduleFilter = ComboBox<String>()
-    private val refreshButton = JButton(AllIcons.Actions.Refresh)
+    private val refreshButton: JButton = JButton(AllIcons.Actions.Refresh).apply {
+        toolTipText = "Rescan request mappings"
+        isFocusable = false
+        isBorderPainted = false
+        isContentAreaFilled = false
+        preferredSize = Dimension(JBUI.scale(28), JBUI.scale(28))
+    }
     private val listModel = CollectionListModel<EndpointRow>()
     private val endpointList = JBList(listModel)
-    private val statusLabel = JBLabel("Scanning request mappings…")
+    private val status = StatusPanel()
 
     private val filterChangedListener = object : DocumentListener {
         override fun insertUpdate(e: javax.swing.event.DocumentEvent?) = refilter()
@@ -69,71 +80,100 @@ internal class RestServicesPanel(private val project: Project) : JPanel(BorderLa
     }
 
     init {
-        border = JBUI.Borders.empty(8)
+        border = JBUI.Borders.empty(12)
 
         searchField.addDocumentListener(filterChangedListener)
-
-        refreshButton.toolTipText = "Rescan request mappings"
-        refreshButton.isFocusable = false
         refreshButton.addActionListener { refresh() }
 
-        val searchRow = JPanel(BorderLayout())
-        searchRow.add(searchField, BorderLayout.CENTER)
-        searchRow.add(refreshButton, BorderLayout.EAST)
+        val searchRow = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+            isOpaque = false
+            add(searchField, BorderLayout.CENTER)
+            add(refreshButton, BorderLayout.EAST)
+        }
 
-        methodFilter.preferredSize = Dimension(JBUI.scale(180), methodFilter.preferredSize.height)
+        methodFilter.preferredSize = Dimension(JBUI.scale(148), methodFilter.preferredSize.height)
         methodFilter.addActionListener { if (!updatingFilters) refilter() }
         moduleFilter.addActionListener { if (!updatingFilters) refilter() }
 
-        val filterRow = JPanel(GridBagLayout())
-        val constraints = GridBagConstraints()
-        constraints.fill = GridBagConstraints.HORIZONTAL
-        constraints.weightx = 0.0
-        constraints.insets = JBUI.insetsRight(8)
-        filterRow.add(methodFilter, constraints)
-        constraints.weightx = 1.0
-        constraints.insets = JBUI.insets(0, 0, 0, 0)
-        filterRow.add(moduleFilter, constraints)
-
-        val header = JPanel(BorderLayout(0, 8))
-        header.add(searchRow, BorderLayout.NORTH)
-        header.add(filterRow, BorderLayout.SOUTH)
-        add(header, BorderLayout.NORTH)
-
-        endpointList.cellRenderer = EndpointRenderer()
-        endpointList.emptyText.text = "No request mappings found"
-        endpointList.addMouseListener(object : MouseAdapter() {
-            override fun mouseClicked(e: MouseEvent) {
-                if (SwingUtilities.isLeftMouseButton(e) && e.clickCount == 2) navigateToSelection()
+        val filterRow = JPanel(GridBagLayout()).apply { isOpaque = false }
+        filterRow.add(
+            methodFilter,
+            GridBagConstraints().apply {
+                fill = GridBagConstraints.HORIZONTAL
+                weightx = 0.0
+                insets = JBUI.insetsRight(8)
             }
-        })
+        )
+        filterRow.add(
+            moduleFilter,
+            GridBagConstraints().apply {
+                fill = GridBagConstraints.HORIZONTAL
+                weightx = 1.0
+            }
+        )
 
-        val scrollPane = ScrollPaneFactory.createScrollPane(endpointList, true)
-        scrollPane.verticalScrollBar.addAdjustmentListener { maybeExpandLimit(it.adjustable) }
-        add(scrollPane, BorderLayout.CENTER)
+        val filterCard = ToolboxUi.CardPanel(
+            layout = BorderLayout(0, JBUI.scale(8)),
+            fill = ToolboxUi.SURFACE,
+            stroke = ToolboxUi.HAIRLINE,
+            arc = ToolboxUi.CARD_RADIUS,
+            padding = JBUI.insets(10),
+        ).apply {
+            add(searchRow, BorderLayout.NORTH)
+            add(filterRow, BorderLayout.SOUTH)
+        }
+        add(filterCard, BorderLayout.NORTH)
 
-        statusLabel.foreground = JBColor.GRAY
-        statusLabel.border = JBUI.Borders.emptyTop(6)
-        add(statusLabel, BorderLayout.SOUTH)
+        endpointList.apply {
+            isOpaque = false
+            cellRenderer = EndpointRenderer()
+            fixedCellHeight = JBUI.scale(32)
+            emptyText.text = "No request mappings found"
+            border = JBUI.Borders.empty(4)
+            addMouseListener(object : MouseAdapter() {
+                override fun mouseClicked(e: MouseEvent) {
+                    if (SwingUtilities.isLeftMouseButton(e) && e.clickCount == 2) navigateToSelection()
+                }
+            })
+            inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "navigate")
+            actionMap.put("navigate", object : AbstractAction() {
+                override fun actionPerformed(e: ActionEvent?) = navigateToSelection()
+            })
+        }
 
-        endpointList.inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "navigate")
-        endpointList.actionMap.put("navigate", object : AbstractAction() {
-            override fun actionPerformed(e: ActionEvent?) = navigateToSelection()
-        })
+        val scrollPane = ScrollPaneFactory.createScrollPane(endpointList, true).apply {
+            isOpaque = false
+            viewport.isOpaque = false
+            border = JBUI.Borders.empty()
+            verticalScrollBar.addAdjustmentListener { maybeExpandLimit(it.adjustable) }
+        }
+        val listCard = ToolboxUi.CardPanel(
+            layout = BorderLayout(),
+            fill = ToolboxUi.SURFACE,
+            stroke = ToolboxUi.HAIRLINE,
+            arc = ToolboxUi.CARD_RADIUS,
+            padding = JBUI.insets(0),
+        ).apply {
+            add(scrollPane, BorderLayout.CENTER)
+        }
+        add(listCard, BorderLayout.CENTER)
+
+        status.setInfo("Scanning request mappings…")
+        add(status, BorderLayout.SOUTH)
     }
 
     /** Rescans all request mappings on a background thread and refreshes the list. */
     fun refresh() {
         val gen = generation.incrementAndGet()
         refreshButton.isEnabled = false
-        statusLabel.text = "Scanning request mappings…"
+        status.setInfo("Scanning…")
         ApplicationManager.getApplication().executeOnPooledThread {
             val rows: List<EndpointRow> = try {
                 ReadAction.compute<List<EndpointRow>, Exception> { collectEndpoints() }
             } catch (e: ProcessCanceledException) {
                 throw e
             } catch (e: Exception) {
-                emptyList() // e.g. indices not ready; user can hit refresh again
+                emptyList()
             }
             ApplicationManager.getApplication().invokeLater({
                 if (project.isDisposed || gen != generation.get()) return@invokeLater
@@ -144,10 +184,13 @@ internal class RestServicesPanel(private val project: Project) : JPanel(BorderLa
 
     private fun collectEndpoints(): List<EndpointRow> {
         val rows = mutableListOf<EndpointRow>()
+        val seenKeys = HashSet<String>()
         for (contributor in Extensions.getExtensions()) {
             for (name in contributor.getNames(project, false)) {
                 for (item in contributor.getItemsByName(name, "", project, false)) {
-                    if (item is RequestMappingItem) rows += buildRow(item)
+                    if (item is RequestMappingItem && seenKeys.add(item.deduplicationKey())) {
+                        rows += buildRow(item)
+                    }
                 }
             }
         }
@@ -166,7 +209,7 @@ internal class RestServicesPanel(private val project: Project) : JPanel(BorderLa
             is PsiMethod -> {
                 val className = psiElement.containingClass?.name
                 location = buildString {
-                    if (className != null) append("$className#")
+                    if (className != null) append("$className.")
                     append(psiElement.name)
                 }
                 summary = psiElement.findApiSummary()
@@ -177,7 +220,9 @@ internal class RestServicesPanel(private val project: Project) : JPanel(BorderLa
         var module = ""
         val file = item.psiElement.containingFile?.originalFile?.virtualFile
         if (file != null) {
-            module = ProjectRootManager.getInstance(project).fileIndex.getModuleForFile(file)?.name ?: ""
+            val fullName = ProjectRootManager.getInstance(project).fileIndex.getModuleForFile(file)?.name ?: ""
+            val parts = fullName.split('.')
+            module = if (parts.size >= 2) parts[parts.size - 2] else fullName
         }
         return EndpointRow(item, method, path, location, module, summary)
     }
@@ -194,7 +239,7 @@ internal class RestServicesPanel(private val project: Project) : JPanel(BorderLa
     private fun rebuildMethodFilter() {
         updatingFilters = true
         val previous = filterKey(methodFilter.selectedItem)
-        val items = mutableListOf("All Methods (${full.size})")
+        val items = mutableListOf("All methods (${full.size})")
         full.groupingBy { it.method }.eachCount().toSortedMap().forEach { (method, count) ->
             items += "$method ($count)"
         }
@@ -206,7 +251,7 @@ internal class RestServicesPanel(private val project: Project) : JPanel(BorderLa
     private fun rebuildModuleFilter() {
         updatingFilters = true
         val previous = filterKey(moduleFilter.selectedItem)
-        val items = mutableListOf("All Modules (${full.size})")
+        val items = mutableListOf("All modules (${full.size})")
         full.filter { it.module.isNotEmpty() }
             .groupingBy { it.module }
             .eachCount()
@@ -218,27 +263,32 @@ internal class RestServicesPanel(private val project: Project) : JPanel(BorderLa
     }
 
     private fun refilter() {
-        val query = searchField.text.trim().lowercase()
+        val rawQuery = searchField.text.trim()
+        val parsedQuery = RequestMappingSearchMatcher.parseQuery(rawQuery)
         val method = selectedFilterValue(methodFilter)
         val module = selectedFilterValue(moduleFilter)
 
-        val filtered = full.filter { row ->
-            (method == null || row.method == method) &&
-                (module == null || row.module == module) &&
-                (query.isEmpty() || row.matches(query))
+        val filtered = if (parsedQuery.isEmpty) {
+            full.filter { row ->
+                (method == null || row.method == method) &&
+                    (module == null || row.module == module)
+            }
+        } else {
+            full.mapNotNull { row ->
+                if (method != null && row.method != method) return@mapNotNull null
+                if (module != null && row.module != module) return@mapNotNull null
+                val score = RequestMappingSearchMatcher.match(parsedQuery, row.method, row.path, row.location, row.summary)
+                    ?: return@mapNotNull null
+                score to row
+            }.sortedBy { it.first }.map { it.second }
         }
         filteredCount = filtered.size
         listModel.replaceAll(filtered.take(visibleLimit))
-        statusLabel.text =
-            if (filteredCount > visibleLimit) "Showing first $visibleLimit of $filteredCount endpoints"
+        status.setInfo(
+            if (filteredCount > visibleLimit) "$visibleLimit of $filteredCount endpoints"
             else "$filteredCount endpoint${if (filteredCount == 1) "" else "s"}"
+        )
     }
-
-    private fun EndpointRow.matches(query: String): Boolean =
-        path.lowercase().contains(query) ||
-            method.lowercase().contains(query) ||
-            location.lowercase().contains(query) ||
-            summary.lowercase().contains(query)
 
     private fun selectedFilterValue(comboBox: ComboBox<String>): String? {
         val text = comboBox.selectedItem as? String ?: return null
@@ -262,17 +312,95 @@ internal class RestServicesPanel(private val project: Project) : JPanel(BorderLa
         }
     }
 
-    private class EndpointRenderer : ColoredListCellRenderer<EndpointRow>() {
+    private class EndpointRenderer : JPanel(BorderLayout(JBUI.scale(8), 0)), ListCellRenderer<EndpointRow> {
 
-        override fun customizeCellRenderer(list: JList<out EndpointRow>, value: EndpointRow, index: Int, selected: Boolean, hasFocus: Boolean) {
-            icon = MethodBadgeIcon(value.method)
-            append(value.path, SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES)
-            if (value.summary.isNotEmpty()) append("  ${value.summary}", SimpleTextAttributes.GRAY_ATTRIBUTES)
-            if (value.location.isNotEmpty()) append("  (${value.location})", SimpleTextAttributes.GRAY_ATTRIBUTES)
+        private val badgeLabel = JBLabel()
+        private val pathLabel = JBLabel()
+        private val metaLabel = JBLabel()
+        private val moduleBadge = ToolboxUi.PillBadge(
+            "",
+            bg = ToolboxUi.SURFACE_SUBTLE,
+            fg = ToolboxUi.TEXT_MUTED,
+            stroke = ToolboxUi.HAIRLINE,
+        )
+        private var isRowSelected = false
+
+        init {
+            isOpaque = false
+            border = JBUI.Borders.empty(4, 10, 4, 8)
+            pathLabel.font = JBUI.Fonts.create("Monospaced", pathLabel.font.size)
+            metaLabel.font = metaLabel.font.deriveFont(metaLabel.font.size2D - 1f)
+            metaLabel.foreground = ToolboxUi.TEXT_MUTED
+
+            val left = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+                isOpaque = false
+                add(badgeLabel, BorderLayout.WEST)
+                add(pathLabel, BorderLayout.CENTER)
+            }
+            val right = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+                isOpaque = false
+                add(metaLabel, BorderLayout.CENTER)
+                add(moduleBadge, BorderLayout.EAST)
+            }
+            add(left, BorderLayout.WEST)
+            add(right, BorderLayout.EAST)
+        }
+
+        override fun getListCellRendererComponent(
+            list: JList<out EndpointRow>,
+            value: EndpointRow,
+            index: Int,
+            isSelected: Boolean,
+            cellHasFocus: Boolean,
+        ): Component {
+            isRowSelected = isSelected
+            badgeLabel.icon = MethodBadgeIcon(value.method)
+            badgeLabel.verticalAlignment = SwingConstants.CENTER
+
+            pathLabel.text = value.path
+            pathLabel.foreground = ToolboxUi.TEXT_PRIMARY
+
+            metaLabel.text = buildString {
+                if (value.summary.isNotEmpty()) append(value.summary)
+                if (value.summary.isNotEmpty() && value.location.isNotEmpty()) append(" · ")
+                if (value.location.isNotEmpty()) append(value.location)
+            }
+
+            if (value.module.isNotEmpty()) {
+                moduleBadge.isVisible = true
+                moduleBadge.text = value.module
+            } else {
+                moduleBadge.isVisible = false
+            }
+
             toolTipText = buildString {
                 append("${value.method} ${value.path}")
-                if (value.module.isNotEmpty()) append("   [${value.module}]")
+                if (value.location.isNotEmpty()) append("  —  ${value.location}")
+                if (value.module.isNotEmpty()) append("  [${value.module}]")
             }
+            return this
+        }
+
+        override fun paintComponent(g: Graphics) {
+            if (isRowSelected) {
+                val g2 = g.create() as Graphics2D
+                try {
+                    ToolboxUi.configureHints(g2)
+                    val shape = RoundRectangle2D.Float(
+                        JBUI.scale(2).toFloat(),
+                        JBUI.scale(1).toFloat(),
+                        (width - JBUI.scale(4)).toFloat(),
+                        (height - JBUI.scale(2)).toFloat(),
+                        JBUI.scale(6).toFloat(),
+                        JBUI.scale(6).toFloat(),
+                    )
+                    g2.color = ToolboxUi.ROW_SELECTED
+                    g2.fill(shape)
+                } finally {
+                    g2.dispose()
+                }
+            }
+            super.paintComponent(g)
         }
     }
 

@@ -15,6 +15,27 @@
             <add-to-group group-id="GoToTargetEx" anchor="first"/>
             <keyboard-shortcut keymap="$default" first-keystroke="ctrl BACK_SLASH"/>
         </action>
+
+        <group id="DevToolbox.JasyptGroup" text="Jasypt" popup="true">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <action id="DevToolbox.JasyptEncryptSelection"
+                    class="com.tripleh.devtoolbox.tools.jasypt.JasyptEncryptSelectionAction"
+                    text="Encrypt Selection / Line Value"
+                    description="Encrypt selected text or current config line value with Jasypt as ENC(...)"/>
+            <action id="DevToolbox.JasyptDecryptSelection"
+                    class="com.tripleh.devtoolbox.tools.jasypt.JasyptDecryptSelectionAction"
+                    text="Decrypt Selection / ENC(...)"
+                    description="Decrypt selected text or ENC(...) token on the current line with Jasypt"/>
+            <separator/>
+            <action id="DevToolbox.JasyptDecryptFile"
+                    class="com.tripleh.devtoolbox.tools.jasypt.JasyptDecryptFileAction"
+                    text="Decrypt All ENC(...) in File/Selection"
+                    description="Batch decrypt all ENC(...) values in the current editor file or selection"/>
+            <action id="DevToolbox.JasyptEncryptConfigFile"
+                    class="com.tripleh.devtoolbox.tools.jasypt.JasyptEncryptConfigFileAction"
+                    text="Encrypt Config Values in File/Selection"
+                    description="Batch encrypt unencrypted YAML/properties values in the current file or selection"/>
+        </group>
     </actions>
 
     <extensionPoints>
@@ -23,7 +44,8 @@
 
     <extensions  defaultExtensionNs="com.intellij">
         <searchEverywhereContributor implementation="com.tripleh.devtoolbox.RequestMappingGoToContributor$Factory"/>
-        <toolWindow id="Dev Toolbox" anchor="right" factoryClass="com.tripleh.devtoolbox.tools.DevToolboxToolWindowFactory" icon="/icons/search.png"/>
+        <toolWindow id="Dev Toolbox" anchor="right" factoryClass="com.tripleh.devtoolbox.tools.DevToolboxToolWindowFactory" icon="/icons/devtoolbox.svg"/>
+        <notificationGroup id="DevToolbox Jasypt" displayType="BALLOON"/>
     </extensions>
 
     <extensions defaultExtensionNs="com.tripleh.devtoolbox">

@@ -33,18 +33,27 @@ Supported annotations:
 
 #### 🧰 Dev Toolbox (new)
 
-A right-hand tool window — open it via **View → Tool Windows → Dev Toolbox**. It groups three tabs:
+A right-hand tool window — open it via **View → Tool Windows → Dev Toolbox**. It groups two tabs:
 
-- **REST Services** — list all request mappings in the project (the REST mapping navigation above, now a tab in the window).
-- **JSON Tools** — format / minify / escape / unescape JSON.
-- **Text Diff** — compare two texts side by side.
+- **REST Services** — list, filter, and navigate to all request mappings in the project with strict substring matching, multi-token AND search, HTTP method prefix filtering (`GET /user`), relevance ranking, deduplication, and right-aligned module badges.
+- **Jasypt** — encrypt and decrypt single values or whole Spring Boot `.yml` / `.yaml` / `.properties` config files using `org.jasypt:jasypt`, with persistent settings (password stored in IDE `PasswordSafe`), one-click `jasypt.encryptor.*` / `jasypt-spring-boot` 2.x & 3.x auto-detection, and right-click editor actions to encrypt/decrypt inline.
 
 <!-- Plugin description end -->
 
 ## Installation ⏳
 
-This fork is self-use and not published to JetBrains Marketplace. Build the plugin zip locally and
-install from disk:
+This fork is self-use and not published to JetBrains Marketplace. You can install updates automatically via a custom plugin repository or manually from disk.
+
+### Automatic updates (Custom Plugin Repository)
+
+1. Open <kbd>Settings/Preferences</kbd> > <kbd>Plugins</kbd> > <kbd>⚙️</kbd> > <kbd>Manage Plugin Repositories...</kbd>
+2. Add:
+   ```text
+   https://github.com/Triple3h/DevToolbox/releases/latest/download/updatePlugins.xml
+   ```
+3. Search for **DevToolbox** and click **Install** / **Update**.
+
+### Install from disk
 
 ```bash
 ./gradlew buildPlugin   # produces build/distributions/DevToolbox-<version>.zip

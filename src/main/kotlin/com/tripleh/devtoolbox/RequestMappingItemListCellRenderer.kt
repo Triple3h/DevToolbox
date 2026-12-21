@@ -1,8 +1,7 @@
 package com.tripleh.devtoolbox
 
-import com.intellij.ide.util.ModuleRendererFactory
 import com.intellij.ide.util.NavigationItemListCellRenderer
-import com.intellij.ide.ui.UISettings
+import com.intellij.ide.util.gotoByName.ChooseByNamePopup
 import com.intellij.ide.util.treeView.NodeRenderer
 import com.intellij.navigation.NavigationItem
 import com.intellij.navigation.NavigationItemFileStatus
@@ -10,27 +9,22 @@ import com.intellij.openapi.vcs.FileStatus
 import com.intellij.ui.ColoredListCellRenderer
 import com.intellij.ui.JBColor
 import com.intellij.ui.SimpleTextAttributes
-import com.intellij.ui.components.panels.NonOpaquePanel
-import com.intellij.ui.components.JBLabel
-import com.intellij.ui.speedSearch.SpeedSearchUtil
-import com.intellij.util.text.Matcher
-import com.intellij.util.text.MatcherHolder
+import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import com.tripleh.devtoolbox.tools.ui.ToolboxUi
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Component
-import java.awt.Dimension
 import javax.swing.JComponent
 import javax.swing.JList
 import javax.swing.SwingConstants
 
 /**
- * Renderer for the "Go to Request Mapping" popup list.
+ * Renderer for the "Go to Request Mapping" popup and Search Everywhere list.
  *
- * Extends [NavigationItemListCellRenderer] so that everything except our own items is rendered
- * exactly like the platform does. For [RequestMappingItem] values the layout is replicated with a
- * single difference: the leading HTTP method token is rendered bold and colored per verb, so that
- * GET / POST / PUT / DELETE rows are distinguishable at a glance.
+ * Uses the same fixed-width pill HTTP method badge as the REST Services panel, highlights
+ * exact contiguous query matches, and right-aligns a quiet module badge pill so long
+ * method names never clip multi-module identifiers.
  */
 class RequestMappingItemListCellRenderer : NavigationItemListCellRenderer() {
 
@@ -54,43 +48,36 @@ class RequestMappingItemListCellRenderer : NavigationItemListCellRenderer() {
         isSelected: Boolean
     ): Component {
         removeAll()
+        border = JBUI.Borders.empty(3, 8, 3, 8)
 
-        val hasRightRenderer = UISettings.getInstance().showIconInQuickNavigation
-        val factory = ModuleRendererFactory.findInstance(item)
+        val rawQuery = item.psiElement.project.getUserData(ChooseByNamePopup.CURRENT_SEARCH_PATTERN) ?: ""
+        val parsedQuery = RequestMappingSearchMatcher.parseQuery(rawQuery)
+        val moduleLabelText = item.moduleDisplayName()
 
-        val leftRenderer = LeftRenderer(
-            renderLocation = !hasRightRenderer || !factory.rendersLocationString(),
-            matcher = MatcherHolder.getAssociatedMatcher(list)
-        )
+        val leftRenderer = LeftRenderer(queryTokens = parsedQuery.tokens)
         val leftComponent = leftRenderer.getListCellRendererComponent(list, item, index, isSelected, false)
         val listBg = leftComponent.background
         (leftComponent as JComponent).isOpaque = false
-        add(leftComponent, BorderLayout.WEST)
+        add(leftComponent, BorderLayout.CENTER)
 
         background = if (isSelected) UIUtil.getListSelectionBackground(true) else listBg
 
-        if (hasRightRenderer) {
-            val textWithIcon = factory.getModuleTextWithIcon(item)
-            if (textWithIcon != null) {
-                val rightComponent = JBLabel(textWithIcon.text, textWithIcon.icon, SwingConstants.LEADING)
-                rightComponent.isOpaque = false
-                rightComponent.background = listBg
-                add(rightComponent, BorderLayout.EAST)
-
-                val spacer = NonOpaquePanel()
-                val size = rightComponent.size
-                val spacerWidth = (size.width * 0.015 + (getComponent(0).size.width * 0.015)).toInt()
-                spacer.size = Dimension(spacerWidth, size.height)
-                spacer.background = if (isSelected) UIUtil.getListSelectionBackground(true) else listBg
-                add(spacer, BorderLayout.CENTER)
+        if (moduleLabelText.isNotEmpty()) {
+            val rightComponent = ToolboxUi.PillBadge(
+                moduleLabelText,
+                bg = if (isSelected) ToolboxUi.ACCENT_TINT else ToolboxUi.SURFACE_SUBTLE,
+                fg = if (isSelected) ToolboxUi.ACCENT_TEXT else ToolboxUi.TEXT_MUTED,
+                stroke = if (isSelected) null else ToolboxUi.HAIRLINE,
+            ).apply {
+                horizontalAlignment = SwingConstants.RIGHT
             }
+            add(rightComponent, BorderLayout.EAST)
         }
         return this
     }
 
     private class LeftRenderer(
-        private val renderLocation: Boolean,
-        private val matcher: Matcher?
+        private val queryTokens: List<String>,
     ) : ColoredListCellRenderer<Any>() {
 
         override fun customizeCellRenderer(
@@ -100,55 +87,58 @@ class RequestMappingItemListCellRenderer : NavigationItemListCellRenderer() {
             selected: Boolean,
             hasFocus: Boolean
         ) {
-            val item = value as NavigationItem
+            val item = value as RequestMappingItem
             val presentation = item.presentation
-            if (presentation == null) {
-                append(value.toString(), SimpleTextAttributes.REGULAR_ATTRIBUTES)
-                return
-            }
-
-            val name = presentation.presentableText ?: ""
 
             var nameAttributes = NodeRenderer.getSimpleTextAttributes(presentation)
-            val status = NavigationItemFileStatus.get(item)
+            val status = NavigationItemFileStatus.get(item as NavigationItem)
             if (status !== FileStatus.NOT_CHANGED) {
                 status.color?.let { nameAttributes = SimpleTextAttributes(nameAttributes.style, it) }
             }
 
-            val method = (value as RequestMappingItem).requestMethod.uppercase()
-            val spaceIndex = name.indexOf(' ')
-            if (method.isNotEmpty() && spaceIndex > 0) {
-                append("${name.substring(0, spaceIndex)} ", METHOD_COLORS[method] ?: nameAttributes)
-                SpeedSearchUtil.appendColoredFragmentForMatcher(
-                    name.substring(spaceIndex + 1), this, nameAttributes, matcher, UIUtil.getListBackground(), selected
-                )
-            } else {
-                SpeedSearchUtil.appendColoredFragmentForMatcher(name, this, nameAttributes, matcher, UIUtil.getListBackground(), selected)
-            }
+            icon = MethodBadgeIcon(item.requestMethod)
+            iconTextGap = JBUI.scale(8)
 
-            setIcon(presentation.getIcon(false))
+            appendHighlighted(item.urlPath, nameAttributes, selected)
 
-            if (renderLocation) {
-                val location = presentation.locationString
-                if (!location.isNullOrEmpty()) {
-                    append(" $location", SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, JBColor.GRAY))
-                }
+            val location = item.shortLocationString()
+            if (location.isNotEmpty()) {
+                val locAttr = SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, ToolboxUi.TEXT_MUTED)
+                append("   ")
+                appendHighlighted(location, locAttr, selected)
             }
 
             setPaintFocusBorder(false)
             background = if (selected) UIUtil.getListSelectionBackground(true) else UIUtil.getListBackground()
         }
 
-        private companion object {
-            val METHOD_COLORS: Map<String, SimpleTextAttributes> = mapOf(
-                "GET" to methodAttr(JBColor(0x1F7A33, 0x5FB865)),
-                "POST" to methodAttr(JBColor(0x2B6CB8, 0x548AF7)),
-                "PUT" to methodAttr(JBColor(0xB35C00, 0xE8A33D)),
-                "DELETE" to methodAttr(JBColor(0xC23434, 0xE86A6A)),
-                "PATCH" to methodAttr(JBColor(0x7A3EA1, 0xB07FE0)),
+        private fun appendHighlighted(text: String, baseAttr: SimpleTextAttributes, selected: Boolean) {
+            val ranges = RequestMappingSearchMatcher.highlightRanges(text, queryTokens)
+            if (ranges.isEmpty()) {
+                append(text, baseAttr)
+                return
+            }
+            val matchAttr = SimpleTextAttributes(
+                baseAttr.style or SimpleTextAttributes.STYLE_BOLD,
+                if (selected) UIUtil.getListSelectionForeground(true) else ToolboxUi.ACCENT_TEXT,
+                if (selected) UIUtil.getListSelectionBackground(true) else MATCH_HIGHLIGHT_BG
             )
+            var cursor = 0
+            for (range in ranges) {
+                if (range.first > cursor) {
+                    append(text.substring(cursor, range.first), baseAttr)
+                }
+                val end = (range.last + 1).coerceAtMost(text.length)
+                append(text.substring(range.first, end), matchAttr)
+                cursor = end
+            }
+            if (cursor < text.length) {
+                append(text.substring(cursor), baseAttr)
+            }
+        }
 
-            private fun methodAttr(color: Color) = SimpleTextAttributes(SimpleTextAttributes.STYLE_BOLD, color)
+        private companion object {
+            val MATCH_HIGHLIGHT_BG: Color = JBColor(0xE8F0FE, 0x2A3A55)
         }
     }
 }
