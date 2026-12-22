@@ -131,16 +131,19 @@ object JasyptConfigFileProcessor {
         return BatchResult(outLines.joinToString(lineEnding), processed, skipped, errors)
     }
 
+    enum class SingleLineOutcome { ENCRYPTED, ALREADY_WRAPPED, NOT_APPLICABLE, ERROR }
+    data class SingleLineResult(val line: String, val outcome: SingleLineOutcome, val error: String? = null)
+
     /**
-     * Encrypts the value portion of a single config line (YAML or `.properties`) if present;
-     * otherwise encrypts the trimmed line itself.
+     * Encrypts the value portion of a single config line (YAML or `.properties`) and reports
+     * the exact outcome (encrypted, already wrapped, not applicable, or crypto error).
      */
-    fun encryptSingleLineOrValue(
+    fun encryptSingleLine(
         line: String,
         password: String,
         config: JasyptConfig = JasyptConfig(),
         format: Format = Format.AUTO,
-    ): String? {
+    ): SingleLineResult {
         val resolved = if (format == Format.AUTO) detectFormat(line) else format
         val encryptor = JasyptCrypto.createEncryptor(password, config)
         val result = when (resolved) {
@@ -148,7 +151,27 @@ object JasyptConfigFileProcessor {
             Format.PROPERTIES -> encryptPropertiesLine(line, encryptor, config)
             Format.AUTO -> encryptPropertiesLine(line, encryptor, config)
         }
-        return if (result.status == LineStatus.ENCRYPTED) result.line else null
+        val outcome = when (result.status) {
+            LineStatus.ENCRYPTED -> SingleLineOutcome.ENCRYPTED
+            LineStatus.SKIPPED_WRAPPED -> SingleLineOutcome.ALREADY_WRAPPED
+            LineStatus.UNCHANGED -> SingleLineOutcome.NOT_APPLICABLE
+            LineStatus.ERROR -> SingleLineOutcome.ERROR
+        }
+        return SingleLineResult(result.line, outcome, result.error)
+    }
+
+    /**
+     * Encrypts the value portion of a single config line (YAML or `.properties`) if present;
+     * returns `null` when unchanged, already wrapped, or failed.
+     */
+    fun encryptSingleLineOrValue(
+        line: String,
+        password: String,
+        config: JasyptConfig = JasyptConfig(),
+        format: Format = Format.AUTO,
+    ): String? {
+        val result = encryptSingleLine(line, password, config, format)
+        return if (result.outcome == SingleLineOutcome.ENCRYPTED) result.line else null
     }
 
     /**

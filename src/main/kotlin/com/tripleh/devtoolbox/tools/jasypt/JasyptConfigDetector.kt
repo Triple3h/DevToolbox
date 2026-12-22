@@ -40,18 +40,26 @@ object JasyptConfigDetector {
     fun extractSpringProfileName(fileName: String?): String? =
         fileName?.let { CONFIG_ENV_NAME.matchEntire(it)?.groupValues?.getOrNull(1) }
 
-    fun detect(project: Project, baseConfig: JasyptConfig = JasyptConfig()): ProjectDetectionResult? {
+    fun detect(
+        project: Project,
+        baseConfig: JasyptConfig = JasyptConfig(),
+        preferredProfileName: String? = null,
+    ): ProjectDetectionResult? {
         return ReadAction.compute<ProjectDetectionResult?, RuntimeException> {
             val activeFile = FileEditorManager.getInstance(project).selectedFiles.firstOrNull()
             val fileIndex = ProjectRootManager.getInstance(project).fileIndex
             val activeModule = activeFile?.let { fileIndex.getModuleForFile(it) }
             val scope = GlobalSearchScope.projectScope(project)
+            val targetEnv = preferredProfileName?.trim()?.takeIf { it.isNotEmpty() }
 
             val majorVersion = detectJasyptSpringBootMajor(project, scope)
 
             val candidates = collectConfigFiles(project, scope)
                 .sortedWith(
-                    compareByDescending<VirtualFile> { it == activeFile }
+                    compareByDescending<VirtualFile> {
+                        targetEnv != null && extractSpringProfileName(it.name).equals(targetEnv, ignoreCase = true)
+                    }
+                        .thenByDescending { it == activeFile }
                         .thenByDescending { activeModule != null && fileIndex.getModuleForFile(it) == activeModule }
                         .thenBy { priorityOf(it.name) }
                         .thenBy { it.path }

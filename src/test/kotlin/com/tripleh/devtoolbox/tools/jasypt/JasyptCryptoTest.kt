@@ -35,5 +35,8 @@ class JasyptCryptoTest {
         assertThrows(JasyptCryptoException::class.java) {
             JasyptCrypto.encrypt("secret", "unit-test-key", badConfig)
         }
+        assertThrows(JasyptCryptoException::class.java) {
+            JasyptConfigFileProcessor.decryptAll("k: ENC(abc)", "unit-test-key", badConfig)
+        }
     }
 }

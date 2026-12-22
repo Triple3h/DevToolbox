@@ -15,8 +15,35 @@ data class JasyptConfig(
     val prefix: String = DEFAULT_PREFIX,
     val suffix: String = DEFAULT_SUFFIX,
 ) {
+    /** Short human-readable summary shown in badges and profile pickers. */
+    fun shortPresetLabel(): String {
+        val upper = algorithm.uppercase()
+        return when {
+            upper.contains("MD5ANDDES") -> "2.x · MD5/DES"
+            upper.contains("AES_256") -> "3.x · AES-256"
+            upper.contains("AES_128") -> "3.x · AES-128"
+            upper.contains("AES") -> "3.x · AES"
+            else -> algorithm.take(18).ifBlank { "Custom" }
+        }
+    }
+
+    /** Returns true when any non-preset/advanced parameter diverges from standard 2.x or 3.x presets. */
+    fun hasCustomAdvancedOptions(): Boolean {
+        val matchesStandard3x = algorithm.equals(DEFAULT_ALGORITHM, ignoreCase = true) &&
+            ivGeneratorClassName == IV_RANDOM
+        val matchesStandard2x = algorithm.equals(LEGACY_2X_ALGORITHM, ignoreCase = true) &&
+            ivGeneratorClassName == IV_NO
+        if (!matchesStandard3x && !matchesStandard2x) return true
+        return saltGeneratorClassName != DEFAULT_SALT_GENERATOR ||
+            stringOutputType != DEFAULT_OUTPUT_TYPE ||
+            keyObtentionIterations != DEFAULT_ITERATIONS ||
+            prefix != DEFAULT_PREFIX ||
+            suffix != DEFAULT_SUFFIX
+    }
+
     companion object {
         const val DEFAULT_ALGORITHM = "PBEWITHHMACSHA512ANDAES_256"
+        const val LEGACY_2X_ALGORITHM = "PBEWithMD5AndDES"
         const val DEFAULT_IV_GENERATOR = "org.jasypt.iv.RandomIvGenerator"
         const val DEFAULT_SALT_GENERATOR = "org.jasypt.salt.RandomSaltGenerator"
         const val DEFAULT_OUTPUT_TYPE = "base64"
@@ -35,7 +62,7 @@ data class JasyptConfig(
             "PBEWithHMACSHA256AndAES_256",
             "PBEWithHMACSHA512AndAES_128",
             "PBEWithHMACSHA256AndAES_128",
-            "PBEWithMD5AndDES",
+            LEGACY_2X_ALGORITHM,
             "PBEWithSHA1AndDESede",
             "PBEWithMD5AndTripleDES",
         )

@@ -3,6 +3,7 @@ package com.tripleh.devtoolbox.tools
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.content.ContentFactory
@@ -21,8 +22,12 @@ class DevToolboxToolWindowFactory : ToolWindowFactory, DumbAware {
         val manager = toolWindow.contentManager
 
         val restPanel = RestServicesPanel(project)
+        val jasyptPanel = JasyptPanel(project)
+        val jasyptContent = ContentFactory.getInstance().createContent(jasyptPanel, TAB_JASYPT, false)
+        Disposer.register(jasyptContent, jasyptPanel)
+
         manager.addContent(ContentFactory.getInstance().createContent(restPanel, TAB_REST, false))
-        manager.addContent(ContentFactory.getInstance().createContent(JasyptPanel(project), TAB_JASYPT, false))
+        manager.addContent(jasyptContent)
 
         val remembered = Memory.lastTab
         val index = if (remembered == TAB_JASYPT) 1 else 0

@@ -2,6 +2,13 @@
 
 # DevToolbox Changelog
 
+## [0.7.3-stable] - 2026-12-22
+
+- Jasypt: unify profile creation and editing into `JasyptProfileDialog` (environment name, secret key, PasswordSafe toggle, 2.x/3.x preset, profile-aware project `Detect`, and collapsible advanced options), persisting keys to `PasswordSafe` only on save
+- Jasypt: streamline the tool window into a compact environment bar with clickable preset and key-status badges, auto-prompting and resuming encrypt/decrypt when a key is missing, with live synchronization across all entry points
+- Jasypt: add cursor-anchored right-click profile picker (with SpeedSearch, filename match / independent last-action pre-selection, and `+ New Profile...`) when multiple profiles exist, while keeping single-profile actions instant
+- Jasypt: add in-place error recovery for all right-click actions — live environment switching and editing inside the decrypt preview dialog, retry/recovery dialog for failed single/batch operations, and clickable `Decrypt Remaining` / `Edit` actions on partial batch failures
+
 ## [0.7.2-stable] - 2026-12-21
 
 - REST Services: eliminate horizontal scrolling, switch list items to a 2-line layout (full-width path on line 1, summary/location and right-aligned module badge on line 2), highlight matched search substrings across both lines, and prevent `All methods` dropdown truncation

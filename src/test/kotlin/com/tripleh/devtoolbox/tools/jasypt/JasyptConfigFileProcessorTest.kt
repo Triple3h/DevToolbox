@@ -190,4 +190,80 @@ class JasyptConfigFileProcessorTest {
         assertEquals(config2x, profile.toConfig())
         assertEquals("prod", profile.toString())
     }
+
+    @Test
+    fun encryptSingleLineDistinguishesAlreadyWrappedAndNotApplicable() {
+        val wrapped = JasyptCrypto.encryptWrapped("secret", password, config2x)
+        val already = JasyptConfigFileProcessor.encryptSingleLine(
+            "spring.datasource.password: $wrapped",
+            password,
+            config2x,
+            JasyptConfigFileProcessor.Format.YAML,
+        )
+        assertEquals(JasyptConfigFileProcessor.SingleLineOutcome.ALREADY_WRAPPED, already.outcome)
+
+        val comment = JasyptConfigFileProcessor.encryptSingleLine(
+            "# just a comment",
+            password,
+            config2x,
+            JasyptConfigFileProcessor.Format.YAML,
+        )
+        assertEquals(JasyptConfigFileProcessor.SingleLineOutcome.NOT_APPLICABLE, comment.outcome)
+    }
+
+    @Test
+    fun resolveDefaultActionProfilePrioritizesFileMatchThenLastActionThenActive() {
+        val dev = JasyptSettings.EnvProfile(id = "dev-id", name = "dev")
+        val test = JasyptSettings.EnvProfile(id = "test-id", name = "test")
+        val prod = JasyptSettings.EnvProfile(id = "prod-id", name = "prod")
+        val all = listOf(dev, test, prod)
+
+        // 1. Filename suffix match wins over both lastAction and active
+        val byFile = JasyptSettings.resolveDefaultActionProfile(
+            profiles = all,
+            fileName = "application-prod.yml",
+            lastActionProfileId = test.id,
+            activeProfileId = dev.id,
+        )
+        assertEquals(prod.id, byFile.profile.id)
+        assertTrue(byFile.matchedFile)
+
+        // 2. Without filename match, independent lastAction wins over tool window active
+        val byLastAction = JasyptSettings.resolveDefaultActionProfile(
+            profiles = all,
+            fileName = "application.yml",
+            lastActionProfileId = test.id,
+            activeProfileId = dev.id,
+        )
+        assertEquals(test.id, byLastAction.profile.id)
+        assertFalse(byLastAction.matchedFile)
+        assertTrue(byLastAction.isLastAction)
+
+        // 3. Without filename match or valid lastAction, falls back to active
+        val byActive = JasyptSettings.resolveDefaultActionProfile(
+            profiles = all,
+            fileName = "application.yml",
+            lastActionProfileId = "deleted-id",
+            activeProfileId = prod.id,
+        )
+        assertEquals(prod.id, byActive.profile.id)
+        assertFalse(byActive.matchedFile)
+        assertFalse(byActive.isLastAction)
+    }
+
+    @Test
+    fun configPresetSummaryAndCustomDetection() {
+        assertEquals("3.x · AES-256", config3x.shortPresetLabel())
+        assertFalse(config3x.hasCustomAdvancedOptions())
+
+        assertEquals("2.x · MD5/DES", config2x.shortPresetLabel())
+        assertFalse(config2x.hasCustomAdvancedOptions())
+
+        val customIterations = config3x.copy(keyObtentionIterations = 2500)
+        assertTrue(customIterations.hasCustomAdvancedOptions())
+
+        val customAlgo = config3x.copy(algorithm = "PBEWithSHA1AndDESede", ivGeneratorClassName = JasyptConfig.IV_NO)
+        assertTrue(customAlgo.hasCustomAdvancedOptions())
+        assertEquals("PBEWithSHA1AndDESe", customAlgo.shortPresetLabel())
+    }
 }

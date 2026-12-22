@@ -34,29 +34,30 @@ object JasyptCrypto {
             encryptor.decrypt(raw)
         }
 
-    fun createEncryptor(password: String, config: JasyptConfig = JasyptConfig()): StandardPBEStringEncryptor {
-        require(password.isNotEmpty()) { "Password must not be empty." }
-        require(config.algorithm.isNotBlank()) { "Algorithm must not be blank." }
-        require(config.keyObtentionIterations > 0) { "Key obtention iterations must be positive." }
+    fun createEncryptor(password: String, config: JasyptConfig = JasyptConfig()): StandardPBEStringEncryptor =
+        runCrypto {
+            require(password.isNotEmpty()) { "Password must not be empty." }
+            require(config.algorithm.isNotBlank()) { "Algorithm must not be blank." }
+            require(config.keyObtentionIterations > 0) { "Key obtention iterations must be positive." }
 
-        val saltClassName = config.saltGeneratorClassName.ifBlank { JasyptConfig.DEFAULT_SALT_GENERATOR }
-        val ivClassName = config.ivGeneratorClassName.ifBlank { JasyptConfig.suggestedIvGeneratorFor(config.algorithm) }
+            val saltClassName = config.saltGeneratorClassName.ifBlank { JasyptConfig.DEFAULT_SALT_GENERATOR }
+            val ivClassName = config.ivGeneratorClassName.ifBlank { JasyptConfig.suggestedIvGeneratorFor(config.algorithm) }
 
-        val pbeConfig = SimpleStringPBEConfig().apply {
-            this.password = password
-            algorithm = config.algorithm.trim()
-            setKeyObtentionIterations(config.keyObtentionIterations)
-            setPoolSize(1)
-            // Instantiate with the plugin classloader directly instead of *ClassName(),
-            // because IntelliJ's EDT contextClassLoader does not see plugin dependencies.
-            saltGenerator = instantiateSaltGenerator(saltClassName)
-            ivGenerator = instantiateIvGenerator(ivClassName)
-            stringOutputType = config.stringOutputType.ifBlank { JasyptConfig.DEFAULT_OUTPUT_TYPE }
+            val pbeConfig = SimpleStringPBEConfig().apply {
+                this.password = password
+                algorithm = config.algorithm.trim()
+                setKeyObtentionIterations(config.keyObtentionIterations)
+                setPoolSize(1)
+                // Instantiate with the plugin classloader directly instead of *ClassName(),
+                // because IntelliJ's EDT contextClassLoader does not see plugin dependencies.
+                saltGenerator = instantiateSaltGenerator(saltClassName)
+                ivGenerator = instantiateIvGenerator(ivClassName)
+                stringOutputType = config.stringOutputType.ifBlank { JasyptConfig.DEFAULT_OUTPUT_TYPE }
+            }
+            StandardPBEStringEncryptor().apply {
+                setConfig(pbeConfig)
+            }
         }
-        return StandardPBEStringEncryptor().apply {
-            setConfig(pbeConfig)
-        }
-    }
 
     private fun instantiateSaltGenerator(className: String): SaltGenerator = when (className.trim()) {
         JasyptConfig.SALT_RANDOM -> RandomSaltGenerator()
