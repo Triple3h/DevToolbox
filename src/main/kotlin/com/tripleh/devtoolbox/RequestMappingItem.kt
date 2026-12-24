@@ -2,7 +2,6 @@ package com.tripleh.devtoolbox
 
 import com.intellij.navigation.ItemPresentation
 import com.intellij.navigation.NavigationItem
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.util.Computable
@@ -23,7 +22,9 @@ class RequestMappingItem(val psiElement: PsiElement, internal val urlPath: Strin
 
     override fun navigate(requestFocus: Boolean) {
         val target = navigationElement ?: return
-        ApplicationManager.getApplication().runReadAction { target.navigate(requestFocus) }
+        // No read action here: opening a file pumps the EDT while holding any outer read
+        // lock, which deadlocks the new locking model (WriteIntentReadAction nested in ReadAction).
+        target.navigate(requestFocus)
     }
 
     override fun canNavigate(): Boolean = ReadAction.compute(ThrowableComputable {

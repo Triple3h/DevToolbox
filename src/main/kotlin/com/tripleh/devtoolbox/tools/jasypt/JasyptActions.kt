@@ -8,6 +8,8 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
@@ -170,55 +172,81 @@ private fun prepareProfileAndRun(
         onReady(settings.getPassword(profile.id), profile.toConfig(), profile)
         return
     }
-    val resolved = ensurePasswordAndConfig(project, settings, profile) ?: return
-    onReady(resolved.first, resolved.second, resolved.third)
+    resolvePasswordAndConfig(project, settings, profile) { resolved ->
+        if (resolved != null) onReady(resolved.first, resolved.second, resolved.third)
+    }
 }
 
-private fun ensurePasswordAndConfig(
+/**
+ * Resolves a usable password/config without running project scans on the EDT. Config
+ * detection runs on a pooled thread, and [onResolved] is always invoked on the EDT.
+ */
+private fun resolvePasswordAndConfig(
     project: Project,
     settings: JasyptSettings,
     profile: JasyptSettings.EnvProfile,
-): Triple<String, JasyptConfig, JasyptSettings.EnvProfile>? {
-    var current = settings.findProfileById(profile.id) ?: profile
-    var password = settings.getPassword(current.id)
-    var config = current.toConfig()
-    var detectedConfigOverride: JasyptConfig? = null
-
-    if (password.isEmpty() && !DumbService.isDumb(project)) {
-        val detected = JasyptConfigDetector.detect(project, config, preferredProfileName = current.name)
-        if (detected != null) {
-            if (detected.password != null) {
-                config = detected.config
-                password = detected.password
-                settings.updateProfile(
-                    profileId = current.id,
-                    name = current.name,
-                    config = config,
-                    password = password,
-                )?.let { current = it }
-                notify(project, "Detected config for '${current.name}': ${detected.summary}", NotificationType.INFORMATION)
-            } else {
+    onResolved: (Triple<String, JasyptConfig, JasyptSettings.EnvProfile>?) -> Unit,
+) {
+    val current = settings.findProfileById(profile.id) ?: profile
+    val existingPassword = settings.getPassword(current.id)
+    if (existingPassword.isNotEmpty()) {
+        onResolved(Triple(existingPassword, current.toConfig(), current))
+        return
+    }
+    if (DumbService.isDumb(project)) {
+        onResolved(promptForPassword(project, settings, current, detectedConfigOverride = null))
+        return
+    }
+    ApplicationManager.getApplication().executeOnPooledThread {
+        val detected = runCatching {
+            JasyptConfigDetector.detect(project, current.toConfig(), preferredProfileName = current.name)
+        }.getOrNull()
+        ApplicationManager.getApplication().invokeLater({
+            if (project.isDisposed) return@invokeLater
+            var active = settings.findProfileById(current.id) ?: current
+            val currentPassword = settings.getPassword(active.id)
+            if (currentPassword.isNotEmpty()) {
+                onResolved(Triple(currentPassword, active.toConfig(), active))
+                return@invokeLater
+            }
+            var detectedConfigOverride: JasyptConfig? = null
+            if (detected != null) {
+                if (detected.password != null) {
+                    val config = detected.config
+                    settings.updateProfile(
+                        profileId = active.id,
+                        name = active.name,
+                        config = config,
+                        password = detected.password,
+                    )?.let { active = it }
+                    notify(project, "Detected config for '${active.name}': ${detected.summary}", NotificationType.INFORMATION)
+                    onResolved(Triple(detected.password, config, active))
+                    return@invokeLater
+                }
                 detectedConfigOverride = detected.config
             }
-        }
+            onResolved(promptForPassword(project, settings, active, detectedConfigOverride))
+        }, ModalityState.any())
     }
+}
 
-    if (password.isEmpty()) {
-        val updated = JasyptProfileDialog.showEditDialog(
-            project = project,
-            settings = settings,
-            profile = current,
-            initialConfigOverride = detectedConfigOverride,
-            focusPasswordInitially = true,
-            requirePassword = true,
-        ) ?: return null
-        current = updated
-        password = settings.getPassword(current.id)
-        config = current.toConfig()
-        if (password.isEmpty()) return null
-    }
-
-    return Triple(password, config, current)
+private fun promptForPassword(
+    project: Project,
+    settings: JasyptSettings,
+    profile: JasyptSettings.EnvProfile,
+    detectedConfigOverride: JasyptConfig?,
+): Triple<String, JasyptConfig, JasyptSettings.EnvProfile>? {
+    val updated = JasyptProfileDialog.showEditDialog(
+        project = project,
+        settings = settings,
+        profile = profile,
+        initialConfigOverride = detectedConfigOverride,
+        focusPasswordInitially = true,
+        requirePassword = true,
+    ) ?: return null
+    val password = settings.getPassword(updated.id)
+    if (password.isEmpty()) return null
+    return Triple(password, updated.toConfig(), updated)
 }
 
 private fun notify(
@@ -480,31 +508,34 @@ class JasyptDecryptSelectionAction : AnAction() {
                 rawText = document.getText(found)
             }
 
-            val resolved = ensurePasswordAndConfig(project, settings, chosenProfile) ?: return@chooseProfileForAction
-            val profile = resolved.third
+            resolvePasswordAndConfig(project, settings, chosenProfile) { resolved ->
+                if (resolved == null) return@resolvePasswordAndConfig
+                if (project.isDisposed || editor.isDisposed) return@resolvePasswordAndConfig
+                val profile = resolved.third
 
-            val dialog = JasyptDecryptResultDialog(
-                project = project,
-                settings = settings,
-                initialProfile = profile,
-                rawText = rawText,
-                canReplace = document.isWritable,
-                onReplace = { plain, usedProfile ->
-                    if (editor.isDisposed || !document.isWritable) {
-                        notify(project, "File is read-only.", NotificationType.WARNING)
-                        return@JasyptDecryptResultDialog
-                    }
-                    if (!isValidRange(document, targetRange.startOffset, targetRange.endOffset)) {
-                        notify(project, "Document changed; please re-select and try again.", NotificationType.WARNING)
-                        return@JasyptDecryptResultDialog
-                    }
-                    WriteCommandAction.runWriteCommandAction(project, "Jasypt Decrypt", null, {
-                        document.replaceString(targetRange.startOffset, targetRange.endOffset, plain)
-                    })
-                    notify(project, "Replaced in editor [${usedProfile.name}].", NotificationType.INFORMATION)
-                },
-            )
-            dialog.show()
+                val dialog = JasyptDecryptResultDialog(
+                    project = project,
+                    settings = settings,
+                    initialProfile = profile,
+                    rawText = rawText,
+                    canReplace = document.isWritable,
+                    onReplace = { plain, usedProfile ->
+                        if (editor.isDisposed || !document.isWritable) {
+                            notify(project, "File is read-only.", NotificationType.WARNING)
+                            return@JasyptDecryptResultDialog
+                        }
+                        if (!isValidRange(document, targetRange.startOffset, targetRange.endOffset)) {
+                            notify(project, "Document changed; please re-select and try again.", NotificationType.WARNING)
+                            return@JasyptDecryptResultDialog
+                        }
+                        WriteCommandAction.runWriteCommandAction(project, "Jasypt Decrypt", null, {
+                            document.replaceString(targetRange.startOffset, targetRange.endOffset, plain)
+                        })
+                        notify(project, "Replaced in editor [${usedProfile.name}].", NotificationType.INFORMATION)
+                    },
+                )
+                dialog.show()
+            }
         }
     }
 }

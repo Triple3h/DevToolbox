@@ -2,6 +2,12 @@
 
 # DevToolbox Changelog
 
+## [0.7.4-stable] - 2026-12-24
+
+- REST Services: fix IDE-wide freeze when double-clicking an endpoint whose target file is not yet open — navigation no longer holds a read lock while `FileEditorManager` pumps the EDT (`WriteIntentReadAction can not be called from ReadAction` loop)
+- Jasypt: resolve profiles with a missing secret key without scanning project configs on the EDT — config detection now runs on a pooled thread and resumes the detect/edit flow on the EDT
+- Docs: record the read-action navigation deadlock gotcha in `AGENTS.md`
+
 ## [0.7.3-stable] - 2026-12-22
 
 - Jasypt: unify profile creation and editing into `JasyptProfileDialog` (environment name, secret key, PasswordSafe toggle, 2.x/3.x preset, profile-aware project `Detect`, and collapsible advanced options), persisting keys to `PasswordSafe` only on save
